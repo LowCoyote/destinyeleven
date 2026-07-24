@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Coach Destiny Eleven",
+  "version": "1.0.0",
+  "description": "Recommande les meilleurs choix sur Destiny Eleven pour maximiser votre carrière.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://www.destinyeleven.com/*",
+    "https://destinyeleven.com/*"
+  ],
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "Coach Destiny Eleven"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.destinyeleven.com/*",
+        "https://destinyeleven.com/*"
+      ],
+      "js": ["content/bridge.js"],
+      "css": ["content/ui.css"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.destinyeleven.com/*",
+        "https://destinyeleven.com/*"
+      ],
+      "js": ["content/inject.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

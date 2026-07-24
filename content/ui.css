@@ -1,0 +1,89 @@
+/* Coach Destiny Eleven — styles aligned with destinyeleven.com */
+
+#d11-coach-pill {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  z-index: 99999;
+  border: 1.5px solid rgba(201, 151, 28, 0.65);
+  background: #0b3b26;
+  color: #e8c34a;
+  font-family: "Poppins", "Segoe UI", sans-serif;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: 999px;
+  padding: 7px 12px;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  transition: background 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
+}
+
+#d11-coach-pill:hover {
+  transform: translateY(-1px);
+  background: #065f3a;
+}
+
+#d11-coach-pill.off {
+  background: #46584c;
+  border-color: rgba(20, 45, 30, 0.24);
+  color: #f4f7f3;
+  opacity: 0.85;
+}
+
+#d11-coach-pill[hidden] {
+  display: none !important;
+}
+
+.opt-btn.d11-coach-scored {
+  position: relative;
+  padding-bottom: 28px;
+}
+
+.opt-btn.d11-coach-best {
+  border-color: #087b4b !important;
+  background: #ecf3ec !important;
+  box-shadow: 0 0 0 2px rgba(8, 123, 75, 0.22);
+}
+
+.d11-coach-badge {
+  display: inline-block;
+  background: rgba(201, 151, 28, 0.16);
+  border: 1px solid rgba(201, 151, 28, 0.7);
+  color: #9a6a0b;
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-radius: 999px;
+  padding: 2px 8px;
+  margin-right: 8px;
+  vertical-align: 1px;
+}
+
+.d11-coach-meta {
+  position: absolute;
+  left: 15px;
+  right: 15px;
+  bottom: 8px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #74857a;
+  letter-spacing: 0.01em;
+}
+
+.d11-coach-meta.tone-great,
+.d11-coach-meta.tone-good {
+  color: #087b4b;
+}
+
+.d11-coach-meta.tone-bad,
+.d11-coach-meta.tone-terrible,
+.d11-coach-meta.tone-risk {
+  color: #d6483d;
+}
+
+.d11-coach-meta.tone-neutral {
+  color: #46584c;
+}

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Coach Destiny Eleven</title>
+  <style>
+    :root {
+      --green: #087b4b;
+      --green-ink: #0b3b26;
+      --gold: #c9971c;
+      --text: #1c2a21;
+      --muted: #74857a;
+      --bg: #f4f7f3;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 280px;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+      padding: 14px 16px 16px;
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 1rem;
+      color: var(--green-ink);
+    }
+    p {
+      margin: 0 0 14px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: #fff;
+      border: 1px solid rgba(20, 45, 30, 0.13);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .label { font-size: 0.85rem; font-weight: 600; }
+    .switch {
+      position: relative;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      inset: 0;
+      background: #74857a;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .slider::before {
+      content: "";
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      left: 3px;
+      top: 3px;
+      background: #fff;
+      border-radius: 50%;
+      transition: transform 0.2s;
+    }
+    input:checked + .slider { background: var(--green); }
+    input:checked + .slider::before { transform: translateX(20px); }
+    .hint {
+      margin-top: 12px;
+      font-size: 0.7rem;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+    .hint strong { color: var(--gold); }
+  </style>
+</head>
+<body>
+  <h1>Coach Destiny Eleven</h1>
+  <p>Recommandations intégrées pour maximiser le score de carrière.</p>
+  <div class="row">
+    <span class="label">Recommandations</span>
+    <label class="switch">
+      <input type="checkbox" id="toggle" checked />
+      <span class="slider"></span>
+    </label>
+  </div>
+  <p class="hint">Sur le jeu, le badge <strong>MEILLEUR</strong> indique le choix recommandé. La pastille « Coach D11 » permet aussi d’activer / désactiver.</p>
+  <script src="popup.js"></script>
+</body>
+</html>

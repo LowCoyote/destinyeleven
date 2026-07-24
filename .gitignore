@@ -1,0 +1,10 @@
+# Référence jeu / déobfuscation — local only, pas dans le dépôt public
+debug/
+tools/
+
+# OS / éditeur
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/
