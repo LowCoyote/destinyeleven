@@ -1,10 +1,27 @@
 (() => {
   "use strict";
 
+  // Références natives capturées avant toute chose. Le mode turbo remplace
+  // window.setTimeout pendant les clics : ces alias garantissent que les
+  // timers de l'extension ne sont JAMAIS accélérés par son propre patch.
+  const nSetTimeout = window.setTimeout;
+  const nClearTimeout = window.clearTimeout;
+  const nSetInterval = window.setInterval;
+  const nClearInterval = window.clearInterval;
+  const setT = (fn, ms) => nSetTimeout.call(window, fn, ms);
+  const clearT = (id) => nClearTimeout.call(window, id);
+  const setI = (fn, ms) => nSetInterval.call(window, fn, ms);
+  const clearI = (id) => nClearInterval.call(window, id);
+
   const SAVE_KEY = "destinyEleven_current";
   const SAVE_SECRET = "d11·5c3n3·k3y·v1·2026";
   const FLAG = "d11_coach_enabled";
+  const AP_MIRROR = "d11_autopilot_settings";
+  const GOAL_MIRROR = "d11_autopilot_goal";
   const LEVEL_RANK = { regional: 0, d2: 1, d1: 2, elite: 3 };
+
+  const TURBO_CAP = 10; // plafond appliqué aux temporisations du jeu
+  const TURBO_MAX = 999; // au-delà : intact (1000 = revokeObjectURL, 2500 = libellé)
 
   const TRAIT_BONUS = {
     clutch: 14,
@@ -27,6 +44,76 @@
     cup: 2,
     goldenBoot: 5,
   };
+
+  const AP_DEFAULTS = {
+    enabled: false,
+    loop: false,
+    background: false,
+    speed: "normal",
+    goalEnabled: false,
+    goalOvr: 90,
+    prefs: {
+      nationality: "fr",
+      position: "att",
+      origin: "formation",
+      lifestyle: "pro",
+      entourage: "family",
+    },
+  };
+
+  // Fallback si les globales du jeu disparaissent (mise à jour) : id → nom affiché
+  const BUNDLED_NAMES = {
+    nationality: {
+      fr: "France", de: "Allemagne", es: "Espagne", it: "Italie", en: "Angleterre",
+      br: "Brésil", ar: "Argentine", nl: "Pays-Bas", pt: "Portugal", be: "Belgique",
+      hr: "Croatie", uy: "Uruguay", ma: "Maroc", mx: "Mexique", co: "Colombie",
+      ch: "Suisse", sn: "Sénégal", tr: "Turquie", cm: "Cameroun", ci: "Côte d'Ivoire",
+      dz: "Algérie", tn: "Tunisie", no: "Norvège", cd: "RDC", gn: "Guinée", bj: "Bénin",
+    },
+    position: { att: "Attaquant", mil: "Milieu", def: "Défenseur", gk: "Gardien" },
+    origin: {
+      formation: "Centre de formation classique", sportif: "Fils de sportif pro",
+      quartier: "Quartier populaire", futsal: "Prodige du futsal", tardif: "Révélé sur le tard",
+    },
+    lifestyle: { pro: "Hygiène de pro", balance: "Équilibré", street: "La belle vie" },
+    entourage: { family: "Famille encadrante", shark: "Agent ambitieux", crew: "La bande du quartier" },
+  };
+
+  const SETUP_STEPS = {
+    "screen-nationality": { list: "#nationality-grid", sel: ".nat-card", global: "NATIONALITIES", pref: "nationality" },
+    "screen-position": { list: "#position-list", sel: ".origin-card", global: "POSITIONS", pref: "position" },
+    "screen-origin": { list: "#origin-list", sel: ".origin-card", global: "ORIGINS", pref: "origin" },
+    "screen-lifestyle": { list: "#lifestyle-list", sel: ".origin-card", global: "LIFESTYLES", pref: "lifestyle" },
+    "screen-entourage": { list: "#entourage-list", sel: ".origin-card", global: "ENTOURAGES", pref: "entourage" },
+    "screen-academy": { list: "#academy-list", sel: ".origin-card", global: null, pref: null },
+  };
+
+  // Table de cadence : source de vérité unique. `slow` et `normal` reprennent
+  // à l'identique les littéraux qui étaient dispersés dans le code.
+  const AP_SPEEDS = {
+    slow: {
+      base: 2600, jit: 900, debounce: 60, floor: 450, retry: 300, retryMax: 8,
+      watchBase: 6000, watchStep: 4000, finalBase: 6000, finalJit: 3000,
+      politeMs: 5000, politeAdd: 2000, burst: 80, pumpMs: 1000,
+    },
+    normal: {
+      base: 1400, jit: 600, debounce: 60, floor: 450, retry: 300, retryMax: 8,
+      watchBase: 6000, watchStep: 4000, finalBase: 6000, finalJit: 3000,
+      politeMs: 5000, politeAdd: 2000, burst: 80, pumpMs: 1000,
+    },
+    // Turbo : les temporisations du jeu sont plafonnées à TURBO_CAP pendant nos
+    // clics, donc la cadence utile descend à ~50 ms. `floor` reste le vrai
+    // garde-fou de débit ; `retry` × `retryMax` couvre un moment clé non patché.
+    fast: {
+      base: 25, jit: 20, debounce: 10, floor: 30, retry: 40, retryMax: 30,
+      watchBase: 1200, watchStep: 800, finalBase: 1200, finalJit: 600,
+      politeMs: 1500, politeAdd: 300, burst: 1800, pumpMs: 50,
+    },
+  };
+
+  function apSp() {
+    return AP_SPEEDS[AP.settings.speed] || AP_SPEEDS.normal;
+  }
 
   let enabled = true;
   let lastSig = "";
@@ -100,12 +187,24 @@
     }
   }
 
+  // Mémoïsée sur le texte chiffré brut : un décodage coûte 0,3–2 ms (xorCipher +
+  // hmacLike char-par-char), or la sonde d'OVR et analyzeCard appellent ceci à
+  // chaque tick. ⚠ L'objet retourné est PARTAGÉ — les appelants ne doivent que lire.
+  let careerMemo = { raw: null, val: null };
+
   function getCareer() {
+    let raw = null;
     try {
-      const blob = decodeSave(localStorage.getItem(SAVE_KEY));
-      if (blob && blob.v === 1 && blob.g) return blob.g;
+      raw = localStorage.getItem(SAVE_KEY);
     } catch (_) {}
-    return null;
+    if (raw === careerMemo.raw) return careerMemo.val;
+    let val = null;
+    try {
+      const blob = decodeSave(raw);
+      if (blob && blob.v === 1 && blob.g) val = blob.g;
+    } catch (_) {}
+    careerMemo = { raw, val };
+    return val;
   }
 
   /* ---------------- scoring ---------------- */
@@ -340,15 +439,19 @@
 
   /* ---------------- mercato / loan / retire ---------------- */
 
-  function parseLevelFromHint(btn) {
-    const hint = btn.querySelector(".opt-hint");
-    const t = normalizeText(hint ? hint.textContent : "");
+  function parseLevelText(t) {
+    t = normalizeText(t);
     if (t.includes("élite") || t.includes("elite")) return "elite";
     if (t.includes("d1") || t.includes("première")) return "d1";
     if (t.includes("d2") || t.includes("deuxième")) return "d2";
     if (t.includes("rég") || t.includes("reg")) return "regional";
     if (t.includes("exotique") || t.includes("💰")) return "elite"; // exotic = high money, treat as elite-ish
     return null;
+  }
+
+  function parseLevelFromHint(btn) {
+    const hint = btn.querySelector(".opt-hint");
+    return parseLevelText(hint ? hint.textContent : "");
   }
 
   function scoreMercatoButton(btn, career) {
@@ -404,7 +507,158 @@
     };
   }
 
-  /* ---------------- UI ---------------- */
+  /* ---------------- card analysis (shared coach / autopilot) ---------------- */
+
+  // Signature invariante aux annotations coach : texte de carte + boutons,
+  // calculée sur un clone débarrassé des nœuds/classes injectés.
+  function cardSignature(card) {
+    const clone = card.cloneNode(true);
+    clone.querySelectorAll(".d11-coach-meta, .d11-coach-badge").forEach((n) => n.remove());
+    clone.querySelectorAll(".d11-coach-best, .d11-coach-scored").forEach((b) => {
+      b.classList.remove("d11-coach-best", "d11-coach-scored");
+    });
+    const btns = [...clone.querySelectorAll("button")];
+    return (
+      normalizeText(clone.textContent).slice(0, 300) +
+      "␞" +
+      btns.map((b) => b.outerHTML).join("|")
+    ).slice(0, 1100);
+  }
+
+  let lastAnalysis = null;
+
+  function getAnalysis() {
+    const card = document.getElementById("game-card");
+    if (!card) {
+      lastAnalysis = null;
+      return null;
+    }
+    const sig = cardSignature(card);
+    // Fraîcheur du mémo : le jeu peut remplacer le DOM par un contenu
+    // identique (même sig) — ne jamais garder des boutons détachés.
+    if (
+      lastAnalysis &&
+      lastAnalysis.sig === sig &&
+      lastAnalysis.card === card &&
+      lastAnalysis.buttons.every((b) => b.isConnected)
+    ) {
+      return lastAnalysis;
+    }
+    lastAnalysis = analyzeCard(card, sig);
+    return lastAnalysis;
+  }
+
+  function analyzeCard(card, sig) {
+    const buttons = [...card.querySelectorAll(".opt-btn")].filter(
+      (b) => !b.disabled && !b.classList.contains("thinking")
+    );
+
+    if (!buttons.length) {
+      // Cartes « continuer » : #btn-next, #btn-wc, tout bouton seul de la carte
+      // (class .btn btn-secondary — jamais vues par le pipeline .opt-btn)
+      const cont = [...card.querySelectorAll("button")].filter(
+        (b) => !b.disabled && !b.classList.contains("thinking")
+      );
+      if (!cont.length) return null;
+      const target = cont.find((b) => b.id === "btn-next") || cont[0];
+      return { card, sig, buttons: cont, scored: null, best: { btn: target }, kind: "continue" };
+    }
+
+    const career = getCareer();
+    let scored = [];
+    let kind = "event";
+
+    const isEvent = buttons.some((b) => b.dataset.opt != null && b.dataset.opt !== "");
+    const isKm = buttons.some((b) => b.dataset.km);
+    const isOffer =
+      buttons.some((b) => b.dataset.offer != null || b.dataset.stay === "1") ||
+      buttons.some((b) => b.id === "btn-continue-career" || b.id === "btn-retire-now");
+
+    if (isEvent && Engine() && typeof EVENTS !== "undefined") {
+      const ev = findEventByButtons(buttons);
+      if (ev) {
+        for (const btn of buttons) {
+          const idx = Number(btn.dataset.opt);
+          const opt = ev.options[idx];
+          if (!opt) {
+            scored.push({ btn, ev: -999, worst: -999, endP: 0, tone: "neutral" });
+            continue;
+          }
+          if (career && Engine().optionEligible && !Engine().optionEligible(career, opt)) {
+            scored.push({ btn, ev: -999, worst: -999, endP: 0, tone: "bad" });
+            continue;
+          }
+          const s = scoreOption(opt);
+          scored.push({ btn, ...s });
+        }
+      }
+      // Garde basse confiance : si tout est à -999 (mauvais match d'événement /
+      // toutes options inéligibles), ne pas cliquer aveuglément — heuristique.
+      if (scored.length && scored.every((s) => s.ev <= -900)) {
+        console.warn("[Coach D11] match d'événement peu fiable, repli heuristique");
+        scored = [];
+      }
+    }
+
+    if (!scored.length && isKm) {
+      kind = "km";
+      const opts = findKeyMomentOptions(buttons);
+      for (const btn of buttons) {
+        let opt = null;
+        if (opts) {
+          opt = opts.find((o) => o.id === btn.dataset.km) ||
+            opts.find((o) => normalizeText(o.label) === buttonLabel(btn));
+        }
+        if (!opt) {
+          // Heuristic from hint alone
+          const hint = normalizeText((btn.querySelector(".opt-hint") || {}).textContent || "");
+          const base = hint.includes("sûr") || hint.includes("sur") || hint.includes("froid") || hint.includes("patient")
+            ? 0.7
+            : hint.includes("légendaire") || hint.includes("folie")
+              ? 0.4
+              : 0.55;
+          const s = scoreKeyMomentOption({ base, label: buttonLabel(btn) }, career);
+          scored.push({ btn, ...s });
+        } else {
+          scored.push({ btn, ...scoreKeyMomentOption(opt, career) });
+        }
+      }
+    }
+
+    if (!scored.length && isOffer) {
+      kind = "offer";
+      for (const btn of buttons) {
+        scored.push({ btn, ...scoreMercatoButton(btn, career) });
+      }
+    }
+
+    // Fallback: if still nothing, try event match anyway
+    if (!scored.length) {
+      kind = "event";
+      const ev = findEventByButtons(buttons);
+      if (ev) {
+        for (const btn of buttons) {
+          const label = buttonLabel(btn);
+          const opt =
+            (btn.dataset.opt != null && ev.options[Number(btn.dataset.opt)]) ||
+            ev.options.find((o) => normalizeText(o.label) === label);
+          if (opt) scored.push({ btn, ...scoreOption(opt) });
+          else scored.push({ btn, ...scoreMercatoButton(btn, career) });
+        }
+      } else {
+        kind = "offer";
+        for (const btn of buttons) {
+          scored.push({ btn, ...scoreMercatoButton(btn, career) });
+        }
+      }
+    }
+
+    if (!scored.length) return null;
+
+    return { card, sig, buttons, scored, best: pickBest(scored), kind };
+  }
+
+  /* ---------------- coach UI ---------------- */
 
   function clearAnnotations() {
     document.querySelectorAll(".d11-coach-meta, .d11-coach-badge").forEach((n) => n.remove());
@@ -477,141 +731,805 @@
     pillEl.textContent = enabled ? "Coach D11 · ON" : "Coach D11 · OFF";
   }
 
-  function cardSignature(card) {
-    const btns = [...card.querySelectorAll(".opt-btn")];
-    return btns.map((b) => b.outerHTML).join("|").slice(0, 800);
-  }
-
   function annotateCard() {
     updatePill();
-    if (!enabled) return;
+    if (!enabled && !AP.settings.enabled) return;
 
-    const card = document.getElementById("game-card");
-    if (!card) return;
-    const buttons = [...card.querySelectorAll(".opt-btn")].filter(
-      (b) => !b.disabled && !b.classList.contains("thinking")
-    );
-    if (!buttons.length) return;
+    const a = getAnalysis();
+    if (!a || !enabled) return;
+    if (a.kind === "continue") return; // pas de badge MEILLEUR sur un « Continuer » seul
 
-    const sig = cardSignature(card);
-    if (sig === lastSig && card.querySelector(".d11-coach-badge")) return;
+    if (a.sig === lastSig && a.card.querySelector(".d11-coach-badge")) return;
 
     // Fresh card — wipe previous meta if DOM was reused oddly
-    card.querySelectorAll(".d11-coach-meta, .d11-coach-badge").forEach((n) => n.remove());
-    buttons.forEach((b) => b.classList.remove("d11-coach-best", "d11-coach-scored"));
+    a.card.querySelectorAll(".d11-coach-meta, .d11-coach-badge").forEach((n) => n.remove());
+    a.buttons.forEach((b) => b.classList.remove("d11-coach-best", "d11-coach-scored"));
 
-    const career = getCareer();
-    const scored = [];
-
-    const isEvent = buttons.some((b) => b.dataset.opt != null && b.dataset.opt !== "");
-    const isKm = buttons.some((b) => b.dataset.km);
-    const isOffer =
-      buttons.some((b) => b.dataset.offer != null || b.dataset.stay === "1") ||
-      buttons.some((b) => b.id === "btn-continue-career" || b.id === "btn-retire-now");
-
-    if (isEvent && Engine() && typeof EVENTS !== "undefined") {
-      const ev = findEventByButtons(buttons);
-      if (ev) {
-        for (const btn of buttons) {
-          const idx = Number(btn.dataset.opt);
-          const opt = ev.options[idx];
-          if (!opt) {
-            scored.push({ btn, ev: -999, worst: -999, endP: 0, tone: "neutral" });
-            continue;
-          }
-          if (career && Engine().optionEligible && !Engine().optionEligible(career, opt)) {
-            scored.push({ btn, ev: -999, worst: -999, endP: 0, tone: "bad" });
-            continue;
-          }
-          const s = scoreOption(opt);
-          scored.push({ btn, ...s });
-        }
-      }
-    }
-
-    if (!scored.length && isKm) {
-      const opts = findKeyMomentOptions(buttons);
-      for (const btn of buttons) {
-        let opt = null;
-        if (opts) {
-          opt = opts.find((o) => o.id === btn.dataset.km) ||
-            opts.find((o) => normalizeText(o.label) === buttonLabel(btn));
-        }
-        if (!opt) {
-          // Heuristic from hint alone
-          const hint = normalizeText((btn.querySelector(".opt-hint") || {}).textContent || "");
-          const base = hint.includes("sûr") || hint.includes("sur") || hint.includes("froid") || hint.includes("patient")
-            ? 0.7
-            : hint.includes("légendaire") || hint.includes("folie")
-              ? 0.4
-              : 0.55;
-          const s = scoreKeyMomentOption({ base, label: buttonLabel(btn) }, career);
-          scored.push({ btn, ...s });
-        } else {
-          scored.push({ btn, ...scoreKeyMomentOption(opt, career) });
-        }
-      }
-    }
-
-    if (!scored.length && isOffer) {
-      for (const btn of buttons) {
-        scored.push({ btn, ...scoreMercatoButton(btn, career) });
-      }
-    }
-
-    // Fallback: if still nothing, try event match anyway
-    if (!scored.length) {
-      const ev = findEventByButtons(buttons);
-      if (ev) {
-        for (const btn of buttons) {
-          const label = buttonLabel(btn);
-          const opt =
-            (btn.dataset.opt != null && ev.options[Number(btn.dataset.opt)]) ||
-            ev.options.find((o) => normalizeText(o.label) === label);
-          if (opt) scored.push({ btn, ...scoreOption(opt) });
-          else scored.push({ btn, ...scoreMercatoButton(btn, career) });
-        }
-      } else {
-        for (const btn of buttons) {
-          scored.push({ btn, ...scoreMercatoButton(btn, career) });
-        }
-      }
-    }
-
-    if (!scored.length) return;
-
-    const best = pickBest(scored);
     annotateButtons(
-      scored.map((s) => s.btn),
-      scored,
-      best
+      a.scored.map((s) => s.btn),
+      a.scored,
+      a.best
     );
-    lastSig = sig;
+    lastSig = a.sig;
   }
+
+  /* ---------------- autopilot ---------------- */
+
+  const AP = {
+    settings: AP_DEFAULTS,
+    pending: null, // { sig, screenId, timer, delay }
+    lastClickSig: "",
+    lastClickAt: 0,
+    lastScreenId: "",
+    clicksLog: [],
+    fireRetries: 0,
+    stalled: false,
+    lastUserPointerAt: 0,
+    watch: null, // { sig, tries }
+    watchTimer: null,
+    watchAt: 0,
+    autoPillEl: null,
+    lockState: "none", // none | pending | held | denied
+    status: { state: "idle", detail: "" },
+    lastStatusPostAt: 0,
+    goal: null, // { peak, age } — pic d'OVR de la carrière en cours
+    orphan: false, // extension rechargée : plus de lien avec le popup
+  };
+
+  function normalizeApSettings(raw) {
+    const s = raw && typeof raw === "object" ? raw : {};
+    const p = s.prefs && typeof s.prefs === "object" ? s.prefs : {};
+    const d = AP_DEFAULTS;
+    return {
+      enabled: s.enabled === true,
+      loop: s.loop === true,
+      background: s.background === true,
+      // NB : bridge.js et popup.js valident la vitesse contre le littéral
+      // ["slow","normal","fast"] — garder les deux listes synchronisées.
+      speed: AP_SPEEDS[s.speed] ? s.speed : d.speed,
+      goalEnabled: s.goalEnabled === true,
+      // typeof strict : Number(null) donnerait 0 → clamp 60 → « arrêt à la 1ʳᵉ carrière »
+      goalOvr: typeof s.goalOvr === "number" && Number.isFinite(s.goalOvr)
+        ? Math.max(60, Math.min(99, Math.round(s.goalOvr)))
+        : d.goalOvr,
+      prefs: {
+        nationality: typeof p.nationality === "string" ? p.nationality : d.prefs.nationality,
+        position: typeof p.position === "string" ? p.position : d.prefs.position,
+        origin: typeof p.origin === "string" ? p.origin : d.prefs.origin,
+        lifestyle: typeof p.lifestyle === "string" ? p.lifestyle : d.prefs.lifestyle,
+        entourage: typeof p.entourage === "string" ? p.entourage : d.prefs.entourage,
+      },
+    };
+  }
+
+  try {
+    AP.settings = normalizeApSettings(JSON.parse(localStorage.getItem(AP_MIRROR)));
+  } catch (_) {}
+  AP.goal = loadGoal();
+
+  function activeScreenId() {
+    const s = document.querySelector("section.screen.active");
+    return s ? s.id : "";
+  }
+
+  function modalOpen() {
+    const m = document.getElementById("modal-overlay");
+    return !!(m && !m.hidden);
+  }
+
+  function apDelay() {
+    const sp = apSp();
+    let d = sp.base + Math.random() * sp.jit;
+    // politesse : l'humain vient de cliquer, il a la main
+    if (Date.now() - AP.lastUserPointerAt < sp.politeMs) d += sp.politeAdd;
+    return d;
+  }
+
+  function setStatus(state, detail) {
+    detail = detail || "";
+    const changed = AP.status.state !== state || AP.status.detail !== detail;
+    AP.status = { state, detail };
+    updateAutoPill();
+    // Re-poster périodiquement même sans changement pour que le popup
+    // puisse détecter la fraîcheur du statut.
+    const now = Date.now();
+    if (changed || now - AP.lastStatusPostAt > 4000) {
+      AP.lastStatusPostAt = now;
+      // goalPeak/goalOvr ne participent pas au test `changed` : les inclure
+      // provoquerait une écriture storage par saison (~1,2/s en turbo).
+      window.postMessage(
+        {
+          type: "d11-autopilot-status",
+          status: {
+            state, detail, updatedAt: now,
+            goalPeak: AP.goal ? AP.goal.peak : 0,
+            goalOvr: AP.settings.goalEnabled ? AP.settings.goalOvr : 0,
+          },
+        },
+        "*"
+      );
+    }
+  }
+
+  function ensureTabLock() {
+    if (!("locks" in navigator) || !navigator.locks) {
+      AP.lockState = "held"; // vieux navigateur : ne pas bloquer
+      return;
+    }
+    // Sortir aussi sur "denied" : sinon chaque apTick redemande le verrou
+    // (~30 requêtes/s en turbo). Le heartbeat repasse l'état à "none" pour réessayer.
+    if (AP.lockState !== "none") return;
+    AP.lockState = "pending";
+    navigator.locks
+      .request("d11-autopilot", { ifAvailable: true }, (lock) => {
+        if (!lock) {
+          AP.lockState = "denied";
+          return;
+        }
+        AP.lockState = "held";
+        return new Promise(() => {}); // tenu jusqu'à fermeture de l'onglet
+      })
+      .catch(() => {
+        AP.lockState = "held";
+      });
+  }
+
+  function clearPending() {
+    if (AP.pending) {
+      clearT(AP.pending.timer);
+      AP.pending = null;
+    }
+  }
+
+  function clearWatchdog() {
+    clearT(AP.watchTimer);
+    AP.watchTimer = null;
+    AP.watch = null;
+    AP.watchAt = 0;
+  }
+
+  function apStop(statusState) {
+    clearPending();
+    clearWatchdog();
+    AP.fireRetries = 0;
+    setStatus(statusState || "idle");
+  }
+
+  // L'extension a été rechargée : le pont est mort, le popup et la pastille ne
+  // peuvent plus rien piloter. Un autopilote sans télécommande ne doit pas
+  // continuer à cliquer — on le coupe localement (sans persister : au prochain
+  // chargement de la page, les réglages réels de l'extension reprennent la main).
+  function apOrphan() {
+    if (AP.orphan) return;
+    AP.orphan = true;
+    AP.settings = { ...AP.settings, enabled: false };
+    clearPending();
+    clearWatchdog();
+    ensureAutoPill();
+    updateAutoPill();
+    console.warn(
+      "[Coach D11] autopilote coupé : l'extension a été rechargée. " +
+        "Rechargez la page du jeu (⌘R) pour le réactiver."
+    );
+  }
+
+  function clearStall() {
+    if (!AP.stalled) return;
+    AP.stalled = false;
+    // Ne pas laisser la pill sur « BLOQUÉ » : le prochain tick affinera
+    if (AP.status.state === "stalled") setStatus("idle");
+  }
+
+  /* ----- setup screens ----- */
+
+  function setupCards(step) {
+    const listEl = document.querySelector(step.list);
+    if (!listEl) return [];
+    return [...listEl.querySelectorAll(step.sel)].filter(
+      (c) => !c.classList.contains("locked") && !c.disabled
+    );
+  }
+
+  function cardName(c) {
+    const n = c.querySelector(".origin-name");
+    return normalizeText(n ? n.textContent : c.textContent);
+  }
+
+  function findSetupCard(step, cards) {
+    const prefId = AP.settings.prefs[step.pref];
+    const dataArr = step.global && typeof window[step.global] !== "undefined" ? window[step.global] : null;
+    const entry =
+      (Array.isArray(dataArr) && dataArr.find((x) => x && x.id === prefId)) ||
+      (BUNDLED_NAMES[step.pref][prefId] ? { name: BUNDLED_NAMES[step.pref][prefId] } : null);
+
+    if (entry && entry.name) {
+      const want = normalizeText(entry.name);
+      const hit = cards.find((c) => cardName(c).includes(want));
+      if (hit) return hit;
+    }
+    // Fallback 1 : alignement par index, seulement si les comptes correspondent
+    if (Array.isArray(dataArr) && cards.length === dataArr.length) {
+      const i = dataArr.findIndex((x) => x && x.id === prefId);
+      if (i >= 0) return cards[i];
+    }
+    // Fallback 2 : ne jamais bloquer la boucle sur une préférence introuvable
+    console.warn("[Coach D11] préférence introuvable (" + step.pref + "=" + prefId + "), première carte choisie");
+    return cards[0] || null;
+  }
+
+  function pickAcademyCard(cards) {
+    let best = null;
+    let bestEv = -Infinity;
+    for (const c of cards) {
+      let lvl = null;
+      const tag = c.querySelector(".level-tag");
+      if (tag) {
+        const m = String(tag.className).match(/level-(elite|d1|d2|regional)/);
+        if (m) lvl = m[1];
+      }
+      if (!lvl) lvl = parseLevelText(c.textContent);
+      const ev = lvl != null && LEVEL_RANK[lvl] != null ? LEVEL_RANK[lvl] * 8 : 0;
+      if (ev > bestEv) {
+        bestEv = ev;
+        best = c;
+      }
+    }
+    // Aucun niveau reconnu (mise à jour du jeu) → première carte :
+    // une académie aléatoire est récupérable, un blocage non.
+    return best || cards[0] || null;
+  }
+
+  /* ----- target resolution (per screen policy) ----- */
+
+  function resolveTarget(screenId) {
+    if (screenId === "screen-game") {
+      const a = getAnalysis();
+      if (!a || !a.best || !a.best.btn) return null;
+      return { el: a.best.btn, sig: "game␞" + a.sig, extraDelay: 0 };
+    }
+
+    if (SETUP_STEPS[screenId]) {
+      const step = SETUP_STEPS[screenId];
+      const cards = setupCards(step);
+      if (!cards.length) return null;
+      const el = step.pref ? findSetupCard(step, cards) : pickAcademyCard(cards);
+      if (!el) return null;
+      return {
+        el,
+        sig: screenId + "␞" + cards.length + "␞" + cardName(el).slice(0, 120),
+        extraDelay: 0,
+      };
+    }
+
+    if (screenId === "screen-home") {
+      // Inactivité utilisateur requise : ne pas voler la navigation
+      if (Date.now() - AP.lastUserPointerAt < apSp().politeMs) return null;
+      const resume = document.getElementById("btn-resume");
+      const resumeVisible = resume && getComputedStyle(resume).display !== "none";
+      if (resumeVisible) {
+        return { el: resume, sig: "screen-home␞resume", extraDelay: apDelay() };
+      }
+      // Jamais #btn-start quand #btn-resume est visible (modale destructive) ;
+      // ici pas de save → pas de modale.
+      const start = document.getElementById("btn-start");
+      if (start && getComputedStyle(start).display !== "none") {
+        return { el: start, sig: "screen-home␞start", extraDelay: apDelay() };
+      }
+      return null;
+    }
+
+    if (screenId === "screen-final") {
+      if (!AP.settings.loop) return null;
+      // Objectif d'OVR atteint : on stationne sur la fiche finale au lieu de relancer
+      if (goalReached()) return null;
+      const sp = apSp();
+      if (Date.now() - AP.lastUserPointerAt < sp.politeMs) return null;
+      const replay = document.getElementById("btn-replay");
+      if (!replay) return null;
+      // Délai franc : laisser le temps de regarder la fiche finale
+      return {
+        el: replay,
+        sig: "screen-final␞replay",
+        extraDelay: sp.finalBase + Math.random() * sp.finalJit,
+      };
+    }
+
+    return null; // écran non géré → idle poli
+  }
+
+  const SCREEN_LABELS = {
+    "screen-shop": "Boutique", "screen-badges": "Badges", "screen-quests": "Quêtes",
+    "screen-pantheon": "Panthéon", "screen-duel": "Duel", "screen-story": "Histoire",
+  };
+
+  /* ----- scheduler ----- */
+
+  function apTick() {
+    if (!AP.settings.enabled) return;
+
+    const screenId = activeScreenId();
+    if (screenId !== AP.lastScreenId) {
+      // Nouvel écran : débloquer les sigs (les boucles revisitent des états
+      // identiques) et lever un éventuel stall — changer d'écran peut débloquer.
+      AP.lastScreenId = screenId;
+      AP.lastClickSig = "";
+      AP.fireRetries = 0;
+      clearWatchdog();
+      clearStall();
+    }
+    if (AP.stalled) return;
+
+    ensureTabLock();
+    if (AP.lockState === "denied") {
+      setStatus("paused", "autre onglet actif");
+      return;
+    }
+
+    if (modalOpen()) {
+      // Modale = décision humaine, toujours (toutes destructives). Pause dure.
+      clearPending();
+      setStatus("waiting-user", "confirmation demandée");
+      return;
+    }
+
+    if (document.hidden) {
+      if (!AP.settings.background) {
+        setStatus("background", "onglet en arrière-plan");
+        return;
+      }
+      ensureApWorker(); // continue en arrière-plan, cadencé par le worker
+    }
+
+    // Circuit breaker : jamais de mitraillage, quel que soit le bug. Le vrai
+    // garde-fou de débit est le plancher `floor` de fireClick ; ceci est la
+    // ceinture par-dessus les bretelles.
+    const now = Date.now();
+    AP.clicksLog = AP.clicksLog.filter((t) => now - t < 60000);
+    if (AP.clicksLog.length >= apSp().burst) {
+      clearPending();
+      setStatus("paused", "protection anti-emballement");
+      return;
+    }
+
+    const target = resolveTarget(screenId);
+    if (!target) {
+      // L'ordre compte : sans relance auto, l'objectif est hors sujet.
+      if (SCREEN_LABELS[screenId]) setStatus("paused", SCREEN_LABELS[screenId]);
+      else if (screenId === "screen-final") {
+        if (!AP.settings.loop) setStatus("idle", "carrière terminée");
+        else if (goalReached()) {
+          setStatus("goal", "OVR " + AP.goal.peak + " ≥ " + AP.settings.goalOvr);
+        }
+      }
+      return;
+    }
+
+    if (target.sig === AP.lastClickSig) return;
+    if (AP.pending) {
+      if (AP.pending.sig === target.sig) return; // déjà programmé
+      clearPending(); // l'état a changé sous le clic programmé → reprogrammer
+    }
+
+    const delay = apDelay() + (target.extraDelay || 0);
+    AP.pending = {
+      sig: target.sig,
+      screenId,
+      delay,
+      fireAt: now + delay,
+      timer: setT(() => fireClick(target.sig, screenId, delay), delay),
+    };
+    setStatus("running", document.hidden ? "arrière-plan ralenti" : "");
+  }
+
+  // Revalidation complète au moment du tir : ne jamais faire confiance
+  // à un élément capturé avant le délai.
+  function fireClick(expectSig, screenId, delayUsed) {
+    AP.pending = null;
+    if (!AP.settings.enabled || AP.stalled) return;
+    if (AP.lockState === "denied") return; // un autre onglet pilote la save
+    if (document.hidden && !AP.settings.background) {
+      // Onglet masqué après la programmation du clic : la pause l'emporte
+      setStatus("background", "onglet en arrière-plan");
+      return;
+    }
+    if (modalOpen()) {
+      setStatus("waiting-user", "confirmation demandée");
+      return;
+    }
+    if (activeScreenId() !== screenId) return;
+    if (expectSig === AP.lastClickSig) return;
+
+    const target = resolveTarget(screenId);
+    if (!target || target.sig !== expectSig) return; // carte changée (utilisateur / jeu) → abandon
+
+    const el = target.el;
+    if (!document.contains(el)) return;
+    const sp = apSp();
+    if (el.disabled || el.classList.contains("thinking")) {
+      // Animation en cours : petit retry court
+      AP.fireRetries++;
+      if (AP.fireRetries <= sp.retryMax) {
+        AP.pending = {
+          sig: expectSig,
+          screenId,
+          delay: sp.retry,
+          fireAt: Date.now() + sp.retry,
+          timer: setT(() => fireClick(expectSig, screenId, delayUsed), sp.retry),
+        };
+      }
+      return;
+    }
+
+    const now = Date.now();
+    if (now - AP.lastClickAt < sp.floor) {
+      // Plancher dur entre deux clics : le vrai garde-fou anti-emballement
+      AP.pending = {
+        sig: expectSig,
+        screenId,
+        delay: sp.floor,
+        fireAt: now + sp.floor,
+        timer: setT(() => fireClick(expectSig, screenId, delayUsed), sp.floor),
+      };
+      return;
+    }
+
+    AP.fireRetries = 0;
+    clickWithTurbo(el);
+    AP.lastClickSig = expectSig;
+    AP.lastClickAt = now;
+    AP.clicksLog.push(now);
+    armWatchdog(expectSig, screenId, delayUsed || 0);
+    setStatus("running");
+  }
+
+  /* ----- watchdog ----- */
+
+  function armWatchdog(sig, screenId, delayUsed) {
+    clearT(AP.watchTimer);
+    const sp = apSp();
+    const tries = AP.watch && AP.watch.sig === sig ? AP.watch.tries : 0;
+    AP.watch = { sig, screenId, tries };
+    const wait = delayUsed + sp.watchBase + tries * sp.watchStep;
+    AP.watchAt = Date.now() + wait;
+    AP.watchTimer = setT(watchdogCheck, wait);
+  }
+
+  function watchdogCheck() {
+    if (!AP.settings.enabled || AP.stalled || !AP.watch) return;
+    // Un non-avancement dû à une modale, à un onglet caché ou au verrou
+    // multi-onglet n'est pas imputable au clic : ne pas compter d'essai.
+    if (modalOpen() || (document.hidden && !AP.settings.background) || AP.lockState === "denied") {
+      clearWatchdog();
+      return;
+    }
+    const screenId = activeScreenId();
+    if (screenId !== AP.watch.screenId) {
+      clearWatchdog(); // l'écran a changé → progression
+      return;
+    }
+    const target = resolveTarget(screenId);
+    if (!target || target.sig !== AP.watch.sig) {
+      clearWatchdog(); // l'état a changé → progression
+      return;
+    }
+    AP.watch.tries++;
+    if (AP.watch.tries >= 3) {
+      AP.stalled = true;
+      setStatus("stalled", "aucune progression après 3 essais");
+      console.warn("[Coach D11] autopilote bloqué sur :", AP.watch.sig);
+      return;
+    }
+    // Le clic n'a rien changé (parti trop tôt ?) : re-clic via le chemin normal
+    AP.lastClickSig = "";
+    const sp = apSp();
+    const wait = sp.watchBase + AP.watch.tries * sp.watchStep;
+    AP.watchAt = Date.now() + wait;
+    AP.watchTimer = setT(watchdogCheck, wait);
+    apTick();
+  }
+
+  /* ----- background worker clock ----- */
+
+  // En onglet caché, Chrome bride les timers de la page (≥1 s, puis ~1/min
+  // après 5 min) — mais pas ceux des Web Workers. Ce worker sert de métronome
+  // pour tirer les clics/watchdogs à l'heure malgré le bridage.
+  let apWorker = null;
+  let apWorkerMs = 0;
+
+  function ensureApWorker() {
+    const ms = apSp().pumpMs;
+    // Le métronome doit suivre la cadence : à 1000 ms il plafonnerait le turbo
+    // à ~1 clic/s en onglet caché. Recréer le worker si la vitesse a changé.
+    if (apWorker === false) return; // CSP a bloqué : on subit le bridage
+    if (apWorker && apWorkerMs === ms) return;
+    if (apWorker) {
+      apWorker.terminate();
+      apWorker = null;
+    }
+    try {
+      const url = URL.createObjectURL(
+        new Blob(["setInterval(function(){postMessage(0)}," + ms + ")"], { type: "text/javascript" })
+      );
+      apWorker = new Worker(url);
+      apWorker.onmessage = apPump;
+      apWorkerMs = ms;
+      URL.revokeObjectURL(url); // le worker garde son script, l'URL ne sert plus
+    } catch (_) {
+      apWorker = false;
+    }
+  }
+
+  function apPump() {
+    if (!AP.settings.enabled || !AP.settings.background || !document.hidden) return;
+    const now = Date.now();
+    if (AP.pending && now >= AP.pending.fireAt) {
+      const p = AP.pending;
+      clearT(p.timer);
+      AP.pending = null;
+      fireClick(p.sig, p.screenId, p.delay);
+    }
+    if (AP.watch && AP.watchAt && now >= AP.watchAt) {
+      clearT(AP.watchTimer);
+      AP.watchAt = 0;
+      watchdogCheck();
+    }
+    // Fraîcheur du statut + détection des changements (l'observer et le
+    // heartbeat de la page sont eux aussi bridés en arrière-plan)
+    setStatus(AP.status.state, AP.status.detail);
+    goalTick();
+    apTick();
+  }
+
+  /* ----- objectif d'OVR ----- */
+
+  // Le verrou stocke le pic d'OVR observé pour la carrière EN COURS. Il doit
+  // survivre à un rechargement, et la sauvegarde du jeu est supprimée à la fin
+  // de la carrière : on mémorise donc le pic pendant qu'il monte.
+  function loadGoal() {
+    try {
+      const o = JSON.parse(localStorage.getItem(GOAL_MIRROR));
+      if (o && typeof o.peak === "number" && o.peak > 0) {
+        return {
+          peak: Math.max(0, Math.min(99, Math.round(o.peak))),
+          age: typeof o.age === "number" ? o.age : null,
+        };
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function saveGoal(g) {
+    AP.goal = g;
+    try {
+      if (g) localStorage.setItem(GOAL_MIRROR, JSON.stringify(g));
+      else localStorage.removeItem(GOAL_MIRROR);
+    } catch (_) {}
+  }
+
+  // Porte relue à chaque tick (pas un booléen figé) : décocher l'option ou
+  // relever le seuil rouvre immédiatement la relance.
+  function goalReached() {
+    return AP.settings.goalEnabled && !!AP.goal && AP.goal.peak >= AP.settings.goalOvr;
+  }
+
+  // #hh-ovr est en innerHTML : "72" ou "72 <span class='ovr-up'>▲</span>"
+  function ovrFromHud() {
+    const el = document.getElementById("hh-ovr");
+    if (!el) return 0;
+    const n = parseInt(el.textContent, 10);
+    return Number.isFinite(n) && n > 0 && n <= 99 ? n : 0;
+  }
+
+  function goalTick() {
+    const screenId = activeScreenId();
+
+    // Reset primaire : une nouvelle carrière se crée.
+    if (SETUP_STEPS[screenId]) {
+      if (AP.goal) saveGoal(null);
+      return;
+    }
+    if (!AP.settings.goalEnabled && !AP.goal) return;
+
+    const c = getCareer(); // mémoïsé → quasi gratuit
+    let peak = ovrFromHud();
+    let age = null;
+    if (c) {
+      if (typeof c.age === "number") age = c.age;
+      // peakOvr couvre une carrière déjà en déclin dont le pic a dépassé le seuil
+      if (typeof c.peakOvr === "number") peak = Math.max(peak, c.peakOvr);
+      const E = Engine();
+      if (E && typeof E.ovr === "function") {
+        try {
+          peak = Math.max(peak, E.ovr(c));
+        } catch (_) {}
+      }
+    }
+
+    // Reset secondaire : l'âge ne recule jamais dans une carrière — une
+    // régression signale une autre carrière (défi du jour, chemin non identifié).
+    if (AP.goal && age != null && AP.goal.age != null && age < AP.goal.age) saveGoal(null);
+
+    const prev = AP.goal;
+    const nextPeak = Math.max(peak, prev ? prev.peak : 0);
+    const nextAge = age != null ? age : prev ? prev.age : null;
+    if (nextPeak > 0 && (!prev || nextPeak !== prev.peak || nextAge !== prev.age)) {
+      saveGoal({ peak: nextPeak, age: nextAge });
+    }
+  }
+
+  /* ----- turbo : plafonnement des temporisations du jeu ----- */
+
+  function turboCap(delay) {
+    const ms = Number(delay) || 0; // setTimeout(fn) → NaN → 0 → intact
+    return ms > TURBO_CAP && ms <= TURBO_MAX ? TURBO_CAP : ms;
+  }
+
+  // Fonction classique (usage de `arguments`), pas une flèche.
+  function turboSetTimeout(handler, delay) {
+    if (arguments.length > 2) {
+      // setTimeout(fn, d, a, b) : préserver les arguments supplémentaires
+      const a = Array.prototype.slice.call(arguments);
+      a[1] = turboCap(delay);
+      return nSetTimeout.apply(window, a);
+    }
+    return nSetTimeout.call(window, handler, turboCap(delay)); // id NATIF
+  }
+
+  // Patch CHIRURGICAL : le jeu crée ses setTimeout(420/720) DANS son handler de
+  // clic, synchronement. On ne remplace donc window.setTimeout que le temps du
+  // clic (~1 ms) au lieu d'un patch ambiant. Conséquences : aucun timer de
+  // l'extension n'est affecté (les callbacks de MutationObserver sont des
+  // microtâches, exécutées après le finally), les clics manuels de l'utilisateur
+  // gardent la vitesse normale, et aucun état n'est à maintenir.
+  function clickWithTurbo(el) {
+    const on = AP.settings.enabled && AP.settings.speed === "fast";
+    if (!on || window.setTimeout !== nSetTimeout) {
+      el.click(); // une autre extension a patché : on la laisse tranquille
+      return;
+    }
+    window.setTimeout = turboSetTimeout;
+    try {
+      el.click();
+    } finally {
+      // Restauration à l'identique : la référence capturée, pas un .bind()
+      if (window.setTimeout === turboSetTimeout) window.setTimeout = nSetTimeout;
+    }
+  }
+
+  /* ----- autopilot pill ----- */
+
+  function ensureAutoPill() {
+    if (AP.autoPillEl && document.body.contains(AP.autoPillEl)) return AP.autoPillEl;
+    const el = document.createElement("button");
+    el.type = "button";
+    el.id = "d11-auto-pill";
+    el.addEventListener("click", () => {
+      if (AP.orphan) {
+        // La pastille affiche « RECHARGER LA PAGE » : faire ce qu'elle annonce.
+        // Le jeu sauvegarde à chaque carte, la carrière reprend au chargement.
+        location.reload();
+        return;
+      }
+      // Kill switch uniquement : l'activation passe par le popup
+      applyApSettings({ ...AP.settings, enabled: false });
+      window.postMessage({ type: "d11-autopilot-set", patch: { enabled: false } }, "*");
+    });
+    document.body.appendChild(el);
+    AP.autoPillEl = el;
+    updateAutoPill();
+    return el;
+  }
+
+  function updateAutoPill() {
+    const el = AP.autoPillEl;
+    if (!el) return;
+    if (AP.orphan) {
+      // Rester visible : c'est le seul canal restant pour prévenir l'utilisateur
+      el.hidden = false;
+      el.classList.remove("paused", "waiting", "goal");
+      el.classList.add("stalled");
+      el.textContent = "AUTO · RECHARGER LA PAGE";
+      el.title = "L'extension a été rechargée. Rechargez la page (⌘R) pour reconnecter l'autopilote.";
+      return;
+    }
+    el.hidden = !AP.settings.enabled;
+    if (!AP.settings.enabled) return;
+    const st = AP.status.state;
+    el.classList.toggle("stalled", st === "stalled");
+    el.classList.toggle("waiting", st === "waiting-user");
+    el.classList.toggle("goal", st === "goal");
+    el.classList.toggle("paused", st === "paused" || st === "background" || st === "idle");
+    el.textContent =
+      st === "goal" ? "AUTO · OBJECTIF ✔" :
+      st === "stalled" ? "AUTO · BLOQUÉ" :
+      st === "waiting-user" ? "AUTO · EN ATTENTE" :
+      st === "paused" || st === "background" ? "AUTO · PAUSE" :
+      goalReached() ? "AUTO · ON ★" : // verrou armé, la carrière se termine
+      "AUTO · ON";
+    el.title = AP.status.detail || "Cliquer pour couper l'autopilote";
+  }
+
+  /* ----- settings application ----- */
+
+  function applyApSettings(next) {
+    const wasEnabled = AP.settings.enabled;
+    const wasSpeed = AP.settings.speed;
+    AP.settings = normalizeApSettings(next);
+    try {
+      localStorage.setItem(AP_MIRROR, JSON.stringify(AP.settings));
+    } catch (_) {}
+    // Un clic programmé à la cadence turbo ne doit pas tirer après un passage
+    // en Lent (et inversement) : reprogrammer à la nouvelle cadence.
+    if (wasSpeed !== AP.settings.speed) clearPending();
+    if (!AP.settings.enabled) {
+      if (wasEnabled) apStop("idle");
+      AP.stalled = false;
+      updateAutoPill();
+      return;
+    }
+    if (!wasEnabled) {
+      clearStall();
+      AP.lastClickSig = "";
+    }
+    if (AP.settings.background) ensureApWorker();
+    ensureAutoPill();
+    updateAutoPill();
+    annotateSoon();
+  }
+
+  /* ---------------- shared debounce + boot ---------------- */
 
   let annotateTimer = null;
   function annotateSoon() {
-    clearTimeout(annotateTimer);
-    annotateTimer = setTimeout(annotateCard, 60);
+    clearT(annotateTimer);
+    annotateTimer = setT(() => {
+      // goalTick d'abord : il amorce la mémo de getCareer pour analyzeCard et
+      // rafraîchit le verrou avant que apTick ne consulte la porte.
+      goalTick();
+      annotateCard();
+      apTick();
+    }, apSp().debounce);
   }
 
   function waitForEngine(cb) {
     let n = 0;
-    const t = setInterval(() => {
+    const t = setI(() => {
       n++;
       if (window.Engine && typeof EVENTS !== "undefined") {
-        clearInterval(t);
+        clearI(t);
         cb();
       } else if (n > 200) {
-        clearInterval(t);
+        clearI(t);
         cb(); // still try DOM-only heuristics
       }
     }, 100);
   }
 
+  function broadcastCatalog() {
+    function pick(name) {
+      const arr = window[name];
+      if (!Array.isArray(arr)) return null;
+      return arr
+        .filter((x) => x && typeof x.id === "string" && typeof x.name === "string")
+        .map((x) => ({ id: x.id, name: x.name }));
+    }
+    const data = {
+      nationalities: pick("NATIONALITIES"),
+      positions: pick("POSITIONS"),
+      origins: pick("ORIGINS"),
+      lifestyles: pick("LIFESTYLES"),
+      entourages: pick("ENTOURAGES"),
+    };
+    if (Object.values(data).some((v) => v && v.length)) {
+      window.postMessage({ type: "d11-catalog", data }, "*");
+    }
+  }
+
   function start() {
     ensurePill();
+    ensureAutoPill();
     annotateSoon();
+    broadcastCatalog();
 
     const root = document.getElementById("app") || document.body;
     const obs = new MutationObserver(() => {
@@ -620,18 +1538,84 @@
       annotateSoon();
     });
     obs.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+
+    // Heartbeat : couvre la modale et les bannières (hors #app, invisibles pour
+    // l'observer), le throttling d'onglet, et les états sans mutation DOM.
+    setI(() => {
+      // Avant la garde `enabled` : le verrou d'objectif doit être remis à zéro
+      // même autopilote coupé (création de carrière à la main).
+      goalTick();
+      if (!AP.settings.enabled) return;
+      if (AP.lockState === "denied") AP.lockState = "none"; // re-tenter le verrou
+      // Re-poster le statut courant (throttlé à 4 s) : le popup s'appuie sur
+      // sa fraîcheur pour distinguer « bloqué/en pause » de « aucune page ».
+      setStatus(AP.status.state, AP.status.detail);
+      apTick();
+    }, 5000);
+
+    document.addEventListener(
+      "pointerdown",
+      () => {
+        AP.lastUserPointerAt = Date.now();
+        if (AP.stalled) {
+          clearStall(); // un clic humain peut débloquer la situation
+          AP.lastClickSig = "";
+        }
+      },
+      true
+    );
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        if (!AP.settings.enabled) return;
+        if (AP.settings.background) {
+          ensureApWorker();
+        } else {
+          clearPending(); // aucun clic ne doit rester armé pendant la pause
+          setStatus("background", "onglet en arrière-plan");
+        }
+      } else {
+        clearStall();
+        clearPending(); // un timer bridé peut rester coalescé : re-planifier proprement
+        annotateSoon();
+      }
+    });
+
+    // Demande de re-publication des réglages (corrige la course
+    // document_start / document_idle au chargement)
+    window.postMessage({ type: "d11-sync-request" }, "*");
+
+    // Poignée de diagnostic (AP est enfermé dans l'IIFE) : à activer à la main
+    // via localStorage.d11_debug = "1". Le bridge n'accepte de la page que
+    // {enabled:false}, donc rien de ce qui est touché ici ne persiste.
+    try {
+      if (localStorage.getItem("d11_debug") === "1") {
+        window.__d11 = { AP, AP_SPEEDS, getCareer, goalTick, apTick };
+      }
+    } catch (_) {}
   }
 
   // Listen for popup → page sync via postMessage from bridge
   window.addEventListener("message", (e) => {
-    if (!e.data || e.data.type !== "d11-coach-sync") return;
-    enabled = !!e.data.enabled;
-    try {
-      localStorage.setItem(FLAG, enabled ? "1" : "0");
-    } catch (_) {}
-    if (!enabled) clearAnnotations();
-    updatePill();
-    if (enabled) annotateSoon();
+    if (!e.data || e.source !== window) return;
+    if (e.data.type === "d11-coach-sync") {
+      enabled = !!e.data.enabled;
+      try {
+        localStorage.setItem(FLAG, enabled ? "1" : "0");
+      } catch (_) {}
+      if (!enabled) clearAnnotations();
+      updatePill();
+      if (enabled) annotateSoon();
+      return;
+    }
+    if (e.data.type === "d11-bridge-dead") {
+      apOrphan();
+      return;
+    }
+    if (e.data.type === "d11-autopilot-sync") {
+      if (AP.orphan) return; // pont mort : ne pas se rallumer sur un snapshot périmé
+      applyApSettings(e.data.settings);
+    }
   });
 
   waitForEngine(start);

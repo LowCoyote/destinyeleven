@@ -36,6 +36,61 @@
   display: none !important;
 }
 
+#d11-auto-pill {
+  position: fixed;
+  top: 46px;
+  right: 10px;
+  z-index: 99999;
+  border: 1.5px solid rgba(8, 123, 75, 0.65);
+  background: #087b4b;
+  color: #f4f7f3;
+  font-family: "Poppins", "Segoe UI", sans-serif;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: 999px;
+  padding: 7px 12px;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  transition: background 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
+}
+
+#d11-auto-pill:hover {
+  transform: translateY(-1px);
+  background: #065f3a;
+}
+
+#d11-auto-pill.paused {
+  background: #46584c;
+  border-color: rgba(20, 45, 30, 0.24);
+  opacity: 0.85;
+}
+
+#d11-auto-pill.waiting {
+  background: #9a6a0b;
+  border-color: rgba(201, 151, 28, 0.7);
+  color: #fff8e6;
+}
+
+#d11-auto-pill.stalled {
+  background: #d6483d;
+  border-color: rgba(214, 72, 61, 0.7);
+  color: #fff;
+}
+
+/* Doit rester après .paused/.waiting/.stalled : même spécificité, l'ordre décide. */
+#d11-auto-pill.goal {
+  background: #0b3b26;
+  border-color: rgba(201, 151, 28, 0.85);
+  color: #e8c34a;
+  opacity: 1;
+}
+
+#d11-auto-pill[hidden] {
+  display: none !important;
+}
+
 .opt-btn.d11-coach-scored {
   position: relative;
   padding-bottom: 28px;

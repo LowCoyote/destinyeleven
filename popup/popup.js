@@ -1,12 +1,294 @@
 (() => {
-  const STORAGE_KEY = "d11CoachEnabled";
-  const toggle = document.getElementById("toggle");
+  const COACH_KEY = "d11CoachEnabled";
+  const AP_KEY = "d11AutopilotSettings";
+  // `enabled` vit dans sa propre clé (écritures mono-clé : le kill switch de
+  // la page ne peut pas être écrasé par un read-modify-write du popup)
+  const AP_ENABLED_KEY = "d11AutopilotEnabled";
 
-  chrome.storage.sync.get({ [STORAGE_KEY]: true }, (res) => {
-    toggle.checked = res[STORAGE_KEY] !== false;
+  const AP_DEFAULTS = {
+    enabled: false,
+    loop: false,
+    background: false,
+    speed: "normal",
+    goalEnabled: false,
+    goalOvr: 90,
+    prefs: {
+      nationality: "fr",
+      position: "att",
+      origin: "formation",
+      lifestyle: "pro",
+      entourage: "family",
+    },
+  };
+
+  // Listes embarquées (jeu v9.9) — remplacées par le catalogue live quand la
+  // page du jeu en a publié un (d11Catalog), pour suivre les mises à jour.
+  const FALLBACK_OPTIONS = {
+    nationality: [
+      ["fr", "France"], ["de", "Allemagne"], ["es", "Espagne"], ["it", "Italie"],
+      ["en", "Angleterre"], ["br", "Brésil"], ["ar", "Argentine"], ["nl", "Pays-Bas"],
+      ["pt", "Portugal"], ["be", "Belgique"], ["hr", "Croatie"], ["uy", "Uruguay"],
+      ["ma", "Maroc"], ["mx", "Mexique"], ["co", "Colombie"], ["ch", "Suisse"],
+      ["sn", "Sénégal"], ["tr", "Turquie"], ["cm", "Cameroun"], ["ci", "Côte d'Ivoire"],
+      ["dz", "Algérie"], ["tn", "Tunisie"], ["no", "Norvège"], ["cd", "RDC"],
+      ["gn", "Guinée"], ["bj", "Bénin"],
+    ],
+    position: [["att", "Attaquant"], ["mil", "Milieu"], ["def", "Défenseur"], ["gk", "Gardien"]],
+    origin: [
+      ["formation", "Centre de formation classique"], ["sportif", "Fils de sportif pro"],
+      ["quartier", "Quartier populaire"], ["futsal", "Prodige du futsal"],
+      ["tardif", "Révélé sur le tard"],
+    ],
+    lifestyle: [["pro", "Hygiène de pro"], ["balance", "Équilibré"], ["street", "La belle vie"]],
+    entourage: [
+      ["family", "Famille encadrante"], ["shark", "Agent ambitieux"],
+      ["crew", "La bande du quartier"],
+    ],
+  };
+
+  const CATALOG_KEYS = {
+    nationality: "nationalities",
+    position: "positions",
+    origin: "origins",
+    lifestyle: "lifestyles",
+    entourage: "entourages",
+  };
+
+  const STATUS_LABELS = {
+    idle: "inactif",
+    running: "en cours",
+    paused: "en pause",
+    stalled: "bloqué",
+    goal: "objectif atteint",
+    "waiting-user": "en attente d'une confirmation",
+    background: "onglet en arrière-plan : en pause",
+  };
+
+  const coachToggle = document.getElementById("toggle");
+  const apEnabled = document.getElementById("ap-enabled");
+  const apLoop = document.getElementById("ap-loop");
+  const apBackground = document.getElementById("ap-background");
+  const apGoalEnabled = document.getElementById("ap-goal-enabled");
+  const apGoalOvr = document.getElementById("ap-goal-ovr");
+  const speedRow = document.getElementById("ap-speed");
+  const statusEl = document.getElementById("ap-status");
+  const prefSelects = {
+    nationality: document.getElementById("pref-nationality"),
+    position: document.getElementById("pref-position"),
+    origin: document.getElementById("pref-origin"),
+    lifestyle: document.getElementById("pref-lifestyle"),
+    entourage: document.getElementById("pref-entourage"),
+  };
+
+  let settings = AP_DEFAULTS;
+  let catalog = null;
+
+  function normalizeSettings(raw) {
+    const s = raw && typeof raw === "object" ? raw : {};
+    const p = s.prefs && typeof s.prefs === "object" ? s.prefs : {};
+    const d = AP_DEFAULTS;
+    return {
+      enabled: s.enabled === true,
+      loop: s.loop === true,
+      background: s.background === true,
+      // Garder cette liste synchronisée avec les clés de AP_SPEEDS (inject.js)
+      speed: ["slow", "normal", "fast"].includes(s.speed) ? s.speed : d.speed,
+      goalEnabled: s.goalEnabled === true,
+      // typeof strict : Number(null) donnerait 0 → clamp 60 → arrêt à la 1ʳᵉ carrière
+      goalOvr: typeof s.goalOvr === "number" && Number.isFinite(s.goalOvr)
+        ? Math.max(60, Math.min(99, Math.round(s.goalOvr)))
+        : d.goalOvr,
+      prefs: {
+        nationality: typeof p.nationality === "string" ? p.nationality : d.prefs.nationality,
+        position: typeof p.position === "string" ? p.position : d.prefs.position,
+        origin: typeof p.origin === "string" ? p.origin : d.prefs.origin,
+        lifestyle: typeof p.lifestyle === "string" ? p.lifestyle : d.prefs.lifestyle,
+        entourage: typeof p.entourage === "string" ? p.entourage : d.prefs.entourage,
+      },
+    };
+  }
+
+  function optionsFor(prefKey) {
+    const live = catalog && catalog[CATALOG_KEYS[prefKey]];
+    if (Array.isArray(live) && live.length) {
+      return live.map((x) => [x.id, x.name]);
+    }
+    return FALLBACK_OPTIONS[prefKey];
+  }
+
+  function renderSelects() {
+    for (const [prefKey, select] of Object.entries(prefSelects)) {
+      const opts = optionsFor(prefKey);
+      const current = settings.prefs[prefKey];
+      select.innerHTML = "";
+      let found = false;
+      for (const [id, name] of opts) {
+        const o = document.createElement("option");
+        o.value = id;
+        o.textContent = name;
+        if (id === current) found = true;
+        select.appendChild(o);
+      }
+      if (!found && current) {
+        const o = document.createElement("option");
+        o.value = current;
+        o.textContent = "(inconnu) " + current;
+        select.appendChild(o);
+      }
+      select.value = current;
+    }
+  }
+
+  function renderControls() {
+    apEnabled.checked = settings.enabled;
+    apLoop.checked = settings.loop;
+    apBackground.checked = settings.background;
+    apGoalEnabled.checked = settings.goalEnabled;
+    apGoalOvr.value = settings.goalOvr; // réécrit la valeur clampée
+    speedRow.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.speed === settings.speed);
+    });
+  }
+
+  function renderStatus(status) {
+    if (!settings.enabled) {
+      statusEl.textContent = "statut : autopilote désactivé";
+      statusEl.className = "status";
+      return;
+    }
+    // Le statut est re-posté toutes les ~4 s par la page : au-delà de 30 s,
+    // aucune page du jeu n'est ouverte.
+    if (!status || !status.updatedAt || Date.now() - status.updatedAt > 30000) {
+      statusEl.textContent = "statut : aucune page du jeu ouverte";
+      statusEl.className = "status";
+      return;
+    }
+    let txt = STATUS_LABELS[status.state] || status.state;
+    if (status.detail && status.state !== "background") txt += " (" + status.detail + ")";
+    if (status.goalOvr) {
+      txt += " · OVR max carrière " + (status.goalPeak || 0) + "/" + status.goalOvr;
+    }
+    statusEl.textContent = "statut : " + txt;
+    statusEl.className = "status " + status.state;
+  }
+
+  function refreshStatus() {
+    chrome.storage.local.get(["d11AutopilotStatus"], (res) => {
+      renderStatus(res.d11AutopilotStatus);
+    });
+  }
+
+  // Read-modify-write de l'objet réglages (loop/vitesse/prefs) : écriture
+  // atomique, pas d'état partiel. `enabled` n'y transite JAMAIS — il a sa
+  // propre clé, sinon un snapshot périmé pourrait ressusciter l'autopilote
+  // juste après un kill switch depuis la page.
+  function saveSettings(mutate) {
+    chrome.storage.sync.get({ [AP_KEY]: AP_DEFAULTS }, (res) => {
+      const s = normalizeSettings(res[AP_KEY]);
+      mutate(s);
+      // Liste blanche : `enabled` n'y transite jamais (clé dédiée). Tout nouveau
+      // réglage DOIT être ajouté ici, sinon il est perdu à la prochaine écriture.
+      const stored = {
+        loop: s.loop, background: s.background, speed: s.speed,
+        goalEnabled: s.goalEnabled, goalOvr: s.goalOvr, prefs: s.prefs,
+      };
+      s.enabled = settings.enabled;
+      settings = s;
+      chrome.storage.sync.set({ [AP_KEY]: stored });
+      renderControls();
+      renderSelects();
+      refreshStatus();
+    });
+  }
+
+  /* ----- hydrate ----- */
+
+  chrome.storage.sync.get(
+    { [COACH_KEY]: true, [AP_ENABLED_KEY]: false, [AP_KEY]: AP_DEFAULTS },
+    (res) => {
+      coachToggle.checked = res[COACH_KEY] !== false;
+      settings = normalizeSettings(res[AP_KEY]);
+      settings.enabled = res[AP_ENABLED_KEY] === true;
+      renderControls();
+      renderSelects();
+      refreshStatus();
+    }
+  );
+
+  chrome.storage.local.get(["d11Catalog"], (res) => {
+    catalog = res.d11Catalog || null;
+    renderSelects();
   });
 
-  toggle.addEventListener("change", () => {
-    chrome.storage.sync.set({ [STORAGE_KEY]: toggle.checked });
+  /* ----- listeners ----- */
+
+  coachToggle.addEventListener("change", () => {
+    chrome.storage.sync.set({ [COACH_KEY]: coachToggle.checked });
   });
+
+  apEnabled.addEventListener("change", () => {
+    settings.enabled = apEnabled.checked;
+    chrome.storage.sync.set({ [AP_ENABLED_KEY]: apEnabled.checked });
+    refreshStatus();
+  });
+
+  apLoop.addEventListener("change", () => {
+    saveSettings((s) => { s.loop = apLoop.checked; });
+  });
+
+  apBackground.addEventListener("change", () => {
+    saveSettings((s) => { s.background = apBackground.checked; });
+  });
+
+  apGoalEnabled.addEventListener("change", () => {
+    saveSettings((s) => { s.goalEnabled = apGoalEnabled.checked; });
+  });
+
+  // `change` et non `input` : `input` spammerait chrome.storage.sync à chaque frappe
+  apGoalOvr.addEventListener("change", () => {
+    const n = Math.round(Number(apGoalOvr.value));
+    saveSettings((s) => { s.goalOvr = Number.isFinite(n) ? n : AP_DEFAULTS.goalOvr; });
+  });
+
+  speedRow.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-speed]");
+    if (!b) return;
+    saveSettings((s) => { s.speed = b.dataset.speed; });
+  });
+
+  for (const [prefKey, select] of Object.entries(prefSelects)) {
+    select.addEventListener("change", () => {
+      saveSettings((s) => { s.prefs[prefKey] = select.value; });
+    });
+  }
+
+  // Rafraîchissement live : changements venant de la pill en jeu, d'un autre
+  // onglet, ou statut re-posté par la page pendant que le popup est ouvert.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "sync") {
+      if (changes[COACH_KEY]) coachToggle.checked = changes[COACH_KEY].newValue !== false;
+      if (changes[AP_ENABLED_KEY]) {
+        settings.enabled = changes[AP_ENABLED_KEY].newValue === true;
+        renderControls();
+        refreshStatus();
+      }
+      if (changes[AP_KEY]) {
+        const en = settings.enabled;
+        settings = normalizeSettings(changes[AP_KEY].newValue);
+        settings.enabled = en;
+        renderControls();
+        renderSelects();
+        refreshStatus();
+      }
+    }
+    if (area === "local") {
+      if (changes.d11Catalog) {
+        catalog = changes.d11Catalog.newValue || null;
+        renderSelects();
+      }
+      if (changes.d11AutopilotStatus) renderStatus(changes.d11AutopilotStatus.newValue);
+    }
+  });
+
+  setInterval(refreshStatus, 5000);
 })();

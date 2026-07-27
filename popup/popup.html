@@ -9,6 +9,7 @@
       --green: #087b4b;
       --green-ink: #0b3b26;
       --gold: #c9971c;
+      --red: #d6483d;
       --text: #1c2a21;
       --muted: #74857a;
       --bg: #f4f7f3;
@@ -16,7 +17,7 @@
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      width: 280px;
+      width: 300px;
       font-family: "Segoe UI", system-ui, sans-serif;
       color: var(--text);
       background: var(--bg);
@@ -41,7 +42,8 @@
       background: #fff;
       border: 1px solid rgba(20, 45, 30, 0.13);
       border-radius: 12px;
-      padding: 12px 14px;
+      padding: 10px 14px;
+      margin-bottom: 8px;
     }
     .label { font-size: 0.85rem; font-weight: 600; }
     .switch {
@@ -72,8 +74,89 @@
     }
     input:checked + .slider { background: var(--green); }
     input:checked + .slider::before { transform: translateX(20px); }
+
+    .section-title {
+      margin: 14px 0 8px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--green-ink);
+    }
+    .speed-row {
+      display: flex;
+      gap: 4px;
+      background: #fff;
+      border: 1px solid rgba(20, 45, 30, 0.13);
+      border-radius: 12px;
+      padding: 4px;
+      margin-bottom: 8px;
+    }
+    .speed-row button {
+      flex: 1;
+      border: none;
+      background: transparent;
+      border-radius: 9px;
+      padding: 6px 0;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .speed-row button.active {
+      background: var(--green);
+      color: #fff;
+    }
+    .pref-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .pref-row label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+    .pref-row select {
+      max-width: 170px;
+      flex: 1;
+      font-size: 0.78rem;
+      padding: 5px 6px;
+      border: 1px solid rgba(20, 45, 30, 0.2);
+      border-radius: 8px;
+      background: #fff;
+      color: var(--text);
+    }
+    .status {
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--muted);
+      background: #fff;
+      border: 1px solid rgba(20, 45, 30, 0.13);
+      border-radius: 10px;
+      padding: 7px 12px;
+      margin-bottom: 8px;
+    }
+    .num {
+      width: 60px;
+      flex-shrink: 0;
+      font-size: 0.85rem;
+      font-weight: 600;
+      padding: 4px 6px;
+      border: 1px solid rgba(20, 45, 30, 0.2);
+      border-radius: 8px;
+      background: #fff;
+      color: var(--text);
+      text-align: center;
+    }
+    .status.running { color: var(--green); }
+    .status.stalled { color: var(--red); }
+    .status.waiting-user { color: var(--gold); }
+    .status.goal { color: var(--gold); font-weight: 700; }
     .hint {
-      margin-top: 12px;
+      margin: 10px 0 0;
       font-size: 0.7rem;
       color: var(--muted);
       line-height: 1.35;
@@ -83,7 +166,8 @@
 </head>
 <body>
   <h1>Coach Destiny Eleven</h1>
-  <p>Recommandations intégrées pour maximiser le score de carrière.</p>
+  <p>Recommandations et pilotage automatique de carrière.</p>
+
   <div class="row">
     <span class="label">Recommandations</span>
     <label class="switch">
@@ -91,7 +175,73 @@
       <span class="slider"></span>
     </label>
   </div>
-  <p class="hint">Sur le jeu, le badge <strong>MEILLEUR</strong> indique le choix recommandé. La pastille « Coach D11 » permet aussi d’activer / désactiver.</p>
+
+  <div class="section-title">Autopilote</div>
+  <div class="row">
+    <span class="label">Autopilote</span>
+    <label class="switch">
+      <input type="checkbox" id="ap-enabled" />
+      <span class="slider"></span>
+    </label>
+  </div>
+  <div class="row">
+    <span class="label">Relance auto (boucle)</span>
+    <label class="switch">
+      <input type="checkbox" id="ap-loop" />
+      <span class="slider"></span>
+    </label>
+  </div>
+  <div class="row">
+    <span class="label">Continuer en arrière-plan</span>
+    <label class="switch">
+      <input type="checkbox" id="ap-background" />
+      <span class="slider"></span>
+    </label>
+  </div>
+  <div class="row">
+    <span class="label">Arrêt sur objectif</span>
+    <label class="switch">
+      <input type="checkbox" id="ap-goal-enabled" />
+      <span class="slider"></span>
+    </label>
+  </div>
+  <div class="row">
+    <span class="label">Objectif OVR</span>
+    <input class="num" type="number" id="ap-goal-ovr" min="60" max="99" step="1" />
+  </div>
+  <div class="speed-row" id="ap-speed">
+    <button type="button" data-speed="slow">Lent</button>
+    <button type="button" data-speed="normal">Normal</button>
+    <button type="button" data-speed="fast">Turbo</button>
+  </div>
+  <div class="status" id="ap-status">statut : —</div>
+
+  <div class="section-title">Préférences de carrière</div>
+  <div class="pref-row">
+    <label for="pref-nationality">Nationalité</label>
+    <select id="pref-nationality"></select>
+  </div>
+  <div class="pref-row">
+    <label for="pref-position">Poste</label>
+    <select id="pref-position"></select>
+  </div>
+  <div class="pref-row">
+    <label for="pref-origin">Origine</label>
+    <select id="pref-origin"></select>
+  </div>
+  <div class="pref-row">
+    <label for="pref-lifestyle">Adolescence</label>
+    <select id="pref-lifestyle"></select>
+  </div>
+  <div class="pref-row">
+    <label for="pref-entourage">Entourage</label>
+    <select id="pref-entourage"></select>
+  </div>
+  <p class="hint">Académie : l'autopilote choisit automatiquement la <strong>meilleure offre</strong>. Un seul onglet du jeu à la fois. Sur le jeu, la pastille <strong>AUTO</strong> coupe l'autopilote ; le badge <strong>MEILLEUR</strong> reste le choix recommandé.</p>
+  <p class="hint"><strong>Arrêt sur objectif</strong> : quand l'OVR dépasse le seuil, la carrière est jouée jusqu'à la retraite puis l'autopilote <strong>s'arrête sur la fiche finale</strong> au lieu de relancer. Sans effet si « Relance auto » est décoché. Repère : OVR ≥ 90 ≈ 3–4 % des carrières, ≥ 85 ≈ 15 %.</p>
+  <p class="hint"><strong>Turbo</strong> : les animations du jeu sont accélérées <em>pendant les clics de l'autopilote uniquement</em> — vos clics manuels gardent la vitesse normale. Environ 20 actions/s, une carrière en ~20 s.</p>
+  <p class="hint">Arrière-plan : Chrome ralentit les onglets cachés (~1 action/min après 5 min). Pour la pleine vitesse, gardez la fenêtre du jeu visible (même petite) ou lancez Chrome sans bridage.</p>
+
   <script src="popup.js"></script>
 </body>
 </html>
