@@ -14,6 +14,7 @@
     speed: "normal",
     goalEnabled: false,
     goalOvr: 90,
+    huntEarlyCap: false,
     prefs: {
       nationality: "fr",
       position: "att",
@@ -38,6 +39,7 @@
       goalOvr: typeof s.goalOvr === "number" && Number.isFinite(s.goalOvr)
         ? Math.max(60, Math.min(99, Math.round(s.goalOvr)))
         : d.goalOvr,
+      huntEarlyCap: s.huntEarlyCap === true,
       prefs: {
         nationality: typeof p.nationality === "string" ? p.nationality : d.prefs.nationality,
         position: typeof p.position === "string" ? p.position : d.prefs.position,
@@ -182,6 +184,27 @@
             origins: sanitizeCatalogList(c.origins),
             lifestyles: sanitizeCatalogList(c.lifestyles),
             entourages: sanitizeCatalogList(c.entourages),
+          },
+        })
+      );
+      return;
+    }
+
+    if (e.data.type === "d11-hunt-progress" && e.data.hunt && typeof e.data.hunt === "object") {
+      const h = e.data.hunt;
+      const ids = (list) =>
+        Array.isArray(list)
+          ? list.filter((x) => typeof x === "string").slice(0, 16).map((x) => x.slice(0, 30))
+          : [];
+      safe(() =>
+        chrome.storage.local.set({
+          d11HuntProgress: {
+            badge: h.badge === true,
+            flagged: h.flagged === true,
+            attempts: Math.max(0, Math.min(99999, Number(h.attempts) || 0)),
+            perks: ids(h.perks),
+            owned: ids(h.owned),
+            updatedAt: Number(h.updatedAt) || Date.now(),
           },
         })
       );

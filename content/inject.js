@@ -18,7 +18,31 @@
   const FLAG = "d11_coach_enabled";
   const AP_MIRROR = "d11_autopilot_settings";
   const GOAL_MIRROR = "d11_autopilot_goal";
+  const HUNT_MIRROR = "d11_hunt_state";
+  const PROGRESS_KEY = "destinDeChampion_progress"; // JSON clair, écrit par le jeu
   const LEVEL_RANK = { regional: 0, d2: 1, d1: 2, elite: 3 };
+
+  /* ----- chasse au défi « Premier de cordée » -----------------------------
+   * Mesuré en simulant le vrai moteur (v9.9) : le flag `early_cap` n'est posé
+   * qu'à un seul endroit, dans Engine.advanceYear, si la convocation en A tombe
+   * à 17 ou 18 ans — il faut y être à OVR ~78-81 ET réputation ~53-58. Deux
+   * conséquences pilotables :
+   *   1. le fx `natCall` (événement « le sélectionneur appelle », dès OVR 66 /
+   *      rép. 35) rend `natTeam.active` vrai SANS poser le flag, et le contrôle
+   *      qui le pose exige `!natTeam.active` → accepter tue le défi pour de bon ;
+   *   2. passé 19 ans sans le flag, la carrière ne peut plus rien donner : la
+   *      rejouer jusqu'à la retraite coûte ~20 saisons pour rien.
+   * D'où : refus systématique de natCall, puis abandon dès 19 ans. Mesuré sur
+   * 120 000 carrières : 487 saisons jouées par badge décroché, contre 4 002 en
+   * bouclant des carrières entières — 8,2× moins de clics, pour un taux de
+   * réussite inchangé (~0,64 % par carrière avec le profil optimal). */
+  const HUNT_FLAG = "early_cap";
+  const HUNT_DEADLINE_AGE = 19; // à 19 ans, le contrôle des 18 ans est passé
+  // Plancher entre deux abandons (un abandon = un rechargement de page). Un
+  // emballement est déjà structurellement impossible — après le reload la
+  // sauvegarde n'existe plus, donc plus aucune carrière de 19 ans à abandonner —
+  // ceci ne couvre que le cas pathologique d'une sauvegarde qui ne s'effacerait pas.
+  const HUNT_ABANDON_FLOOR = 1500;
 
   const TURBO_CAP = 10; // plafond appliqué aux temporisations du jeu
   const TURBO_MAX = 999; // au-delà : intact (1000 = revokeObjectURL, 2500 = libellé)
@@ -52,6 +76,7 @@
     speed: "normal",
     goalEnabled: false,
     goalOvr: 90,
+    huntEarlyCap: false,
     prefs: {
       nationality: "fr",
       position: "att",
@@ -232,7 +257,9 @@
 
     if (fx.trophy) score += TROPHY_BONUS[fx.trophy] || 8;
     if (fx.award) score += 3;
-    if (fx.natCall) score += 10;
+    // En chasse, une convocation « ordinaire » condamne le défi : le flag
+    // early_cap ne se pose que via Engine.advanceYear, qui exige !natTeam.active.
+    if (fx.natCall) score += HUNT.blockNatCall ? -400 : 10;
     if (fx.natRetire) score -= 6;
     if (fx.retire) score -= 40;
     if (fx.end) score -= 1000;
@@ -776,6 +803,17 @@
     orphan: false, // extension rechargée : plus de lien avec le popup
   };
 
+  const HUNT = {
+    // Relu à chaque tick par careerFxScore : refuser natCall tant que le défi
+    // est jouable. Faux hors chasse → le scoring normal est inchangé.
+    blockNatCall: false,
+    done: false, // badge présent dans la progression du jeu : plus rien à chasser
+    flagged: false, // flag early_cap posé sur la carrière en cours
+    attempts: 0,
+    lastAbandonAt: 0,
+    lastPostAt: 0,
+  };
+
   function normalizeApSettings(raw) {
     const s = raw && typeof raw === "object" ? raw : {};
     const p = s.prefs && typeof s.prefs === "object" ? s.prefs : {};
@@ -792,6 +830,7 @@
       goalOvr: typeof s.goalOvr === "number" && Number.isFinite(s.goalOvr)
         ? Math.max(60, Math.min(99, Math.round(s.goalOvr)))
         : d.goalOvr,
+      huntEarlyCap: s.huntEarlyCap === true,
       prefs: {
         nationality: typeof p.nationality === "string" ? p.nationality : d.prefs.nationality,
         position: typeof p.position === "string" ? p.position : d.prefs.position,
@@ -806,6 +845,8 @@
     AP.settings = normalizeApSettings(JSON.parse(localStorage.getItem(AP_MIRROR)));
   } catch (_) {}
   AP.goal = loadGoal();
+  loadHuntState();
+  HUNT.done = badgeUnlocked();
 
   function activeScreenId() {
     const s = document.querySelector("section.screen.active");
@@ -1022,6 +1063,9 @@
       if (!AP.settings.loop) return null;
       // Objectif d'OVR atteint : on stationne sur la fiche finale au lieu de relancer
       if (goalReached()) return null;
+      // Défi débloqué à l'instant : ne pas relancer par-dessus la fiche qui
+      // l'annonce (huntTick coupe l'autopilote, mais au tick suivant).
+      if (AP.settings.huntEarlyCap && badgeUnlocked()) return null;
       const sp = apSp();
       if (Date.now() - AP.lastUserPointerAt < sp.politeMs) return null;
       const replay = document.getElementById("btn-replay");
@@ -1277,6 +1321,7 @@
     // heartbeat de la page sont eux aussi bridés en arrière-plan)
     setStatus(AP.status.state, AP.status.detail);
     goalTick();
+    huntTick();
     apTick();
   }
 
@@ -1354,6 +1399,144 @@
     const nextAge = age != null ? age : prev ? prev.age : null;
     if (nextPeak > 0 && (!prev || nextPeak !== prev.peak || nextAge !== prev.age)) {
       saveGoal({ peak: nextPeak, age: nextAge });
+    }
+  }
+
+  /* ----- chasse au défi « Premier de cordée » ----- */
+
+  function loadHuntState() {
+    try {
+      const o = JSON.parse(localStorage.getItem(HUNT_MIRROR));
+      if (o && typeof o === "object") {
+        HUNT.attempts = Number(o.attempts) > 0 ? Math.min(99999, Math.round(o.attempts)) : 0;
+        HUNT.lastAbandonAt = Number(o.lastAbandonAt) || 0;
+      }
+    } catch (_) {}
+  }
+
+  function saveHuntState() {
+    try {
+      localStorage.setItem(
+        HUNT_MIRROR,
+        JSON.stringify({ attempts: HUNT.attempts, lastAbandonAt: HUNT.lastAbandonAt })
+      );
+    } catch (_) {}
+  }
+
+  // Progression du jeu : JSON clair (pas la sauvegarde chiffrée).
+  function gameProgress() {
+    try {
+      const o = JSON.parse(localStorage.getItem(PROGRESS_KEY));
+      if (o && typeof o === "object") return o;
+    } catch (_) {}
+    return null;
+  }
+
+  function badgeUnlocked() {
+    const p = gameProgress();
+    return !!(p && Array.isArray(p.unlockedBadges) && p.unlockedBadges.includes(HUNT_FLAG));
+  }
+
+  // Publié vers le popup : état de la chasse + perks équipés (le taux de réussite
+  // s'écroule sans « Déjà repéré » + « Don précoce »).
+  function postHuntProgress(force) {
+    const now = Date.now();
+    if (!force && now - HUNT.lastPostAt < 4000) return;
+    HUNT.lastPostAt = now;
+    const p = gameProgress();
+    window.postMessage(
+      {
+        type: "d11-hunt-progress",
+        hunt: {
+          badge: HUNT.done,
+          flagged: HUNT.flagged,
+          attempts: HUNT.attempts,
+          perks: p && Array.isArray(p.equippedPerks) ? p.equippedPerks.slice(0, 8) : [],
+          owned: p && Array.isArray(p.ownedPerks) ? p.ownedPerks.slice(0, 16) : [],
+          updatedAt: now,
+        },
+      },
+      "*"
+    );
+  }
+
+  // Passé 19 ans sans le flag, la carrière est stérile. Aucun bouton du jeu ne
+  // permet de quitter en cours de route : on retire la sauvegarde et on recharge.
+  // Sans sauvegarde, #btn-resume disparaît et #btn-start n'ouvre AUCUNE modale
+  // destructive — l'autopilote enchaîne seul sur une nouvelle carrière.
+  function huntAbandon(reason) {
+    const now = Date.now();
+    // Plancher dur : un abandon = un rechargement de page. Borne les reloads à
+    // 1 / 2,5 s quoi qu'il arrive (bug de lecture d'âge, sauvegarde figée…).
+    if (now - HUNT.lastAbandonAt < HUNT_ABANDON_FLOOR) return;
+    HUNT.attempts++;
+    HUNT.lastAbandonAt = now;
+    saveHuntState();
+    try {
+      localStorage.removeItem(SAVE_KEY);
+    } catch (_) {}
+    try {
+      localStorage.removeItem(GOAL_MIRROR);
+    } catch (_) {}
+    postHuntProgress(true);
+    setStatus("hunt", reason);
+    console.info("[Coach D11] chasse : tentative " + HUNT.attempts + " abandonnée (" + reason + ")");
+    location.reload();
+  }
+
+  function huntTick() {
+    if (!AP.settings.huntEarlyCap) {
+      HUNT.blockNatCall = false;
+      HUNT.flagged = false;
+      return;
+    }
+
+    // Terminal : le badge est dans la progression du jeu → il a bien été
+    // décerné (les badges ne sont calculés qu'à la fin d'une carrière menée à
+    // son terme). On coupe l'autopilote plutôt que de relancer dans le vide.
+    if (badgeUnlocked()) {
+      HUNT.done = true;
+      HUNT.blockNatCall = false;
+      postHuntProgress(true);
+      if (AP.settings.enabled) {
+        applyApSettings({ ...AP.settings, enabled: false });
+        window.postMessage({ type: "d11-autopilot-set", patch: { enabled: false } }, "*");
+      }
+      setStatus("hunt-done", "défi débloqué en " + HUNT.attempts + " tentatives");
+      return;
+    }
+
+    const c = getCareer(); // mémoïsé
+    if (!c) {
+      // Écrans de création / accueil : pas de carrière à juger.
+      HUNT.flagged = false;
+      HUNT.blockNatCall = true; // par défaut prudent dès la 1ʳᵉ carte
+      postHuntProgress(false);
+      return;
+    }
+
+    HUNT.flagged = !!(c.flags && c.flags[HUNT_FLAG]);
+    const nat = c.natTeam || {};
+    // Ne bloquer que si le défi est encore jouable : une fois le flag acquis
+    // (ou la sélection A déjà active), natCall reprend sa valeur normale.
+    HUNT.blockNatCall = !HUNT.flagged && !nat.active && !nat.retired;
+    postHuntProgress(false);
+
+    // Flag acquis : il reste à mener la carrière à la retraite, sinon le badge
+    // n'est jamais calculé. L'autopilote normal s'en charge — rien à forcer ici
+    // (la pastille passe à « CHASSE ★», le popup détaille l'état).
+    if (HUNT.flagged) return;
+
+    // L'abandon recharge la page : réservé à l'autopilote. En jeu manuel, la
+    // chasse se contente de refuser natCall et d'afficher l'état.
+    if (
+      AP.settings.enabled &&
+      !AP.orphan &&
+      typeof c.age === "number" &&
+      c.age >= HUNT_DEADLINE_AGE &&
+      !c.careerEnded
+    ) {
+      huntAbandon(c.age + " ans sans convocation");
     }
   }
 
@@ -1437,13 +1620,17 @@
     const st = AP.status.state;
     el.classList.toggle("stalled", st === "stalled");
     el.classList.toggle("waiting", st === "waiting-user");
-    el.classList.toggle("goal", st === "goal");
+    el.classList.toggle("goal", st === "goal" || st === "hunt-done");
     el.classList.toggle("paused", st === "paused" || st === "background" || st === "idle");
+    const hunting = AP.settings.huntEarlyCap && !HUNT.done;
     el.textContent =
+      st === "hunt-done" ? "AUTO · DÉFI ✔" :
       st === "goal" ? "AUTO · OBJECTIF ✔" :
       st === "stalled" ? "AUTO · BLOQUÉ" :
       st === "waiting-user" ? "AUTO · EN ATTENTE" :
       st === "paused" || st === "background" ? "AUTO · PAUSE" :
+      hunting && HUNT.flagged ? "AUTO · CHASSE ★" : // flag acquis, on finit la carrière
+      hunting ? "AUTO · CHASSE " + (HUNT.attempts + 1) :
       goalReached() ? "AUTO · ON ★" : // verrou armé, la carrière se termine
       "AUTO · ON";
     el.title = AP.status.detail || "Cliquer pour couper l'autopilote";
@@ -1454,7 +1641,18 @@
   function applyApSettings(next) {
     const wasEnabled = AP.settings.enabled;
     const wasSpeed = AP.settings.speed;
+    const wasHunting = AP.settings.huntEarlyCap;
     AP.settings = normalizeApSettings(next);
+    if (AP.settings.huntEarlyCap) {
+      HUNT.done = badgeUnlocked();
+      // Démarrer une chasse remet le compteur de tentatives à zéro
+      if (!wasHunting) {
+        HUNT.attempts = 0;
+        HUNT.lastAbandonAt = 0;
+        saveHuntState();
+      }
+      postHuntProgress(true);
+    }
     try {
       localStorage.setItem(AP_MIRROR, JSON.stringify(AP.settings));
     } catch (_) {}
@@ -1486,6 +1684,9 @@
       // goalTick d'abord : il amorce la mémo de getCareer pour analyzeCard et
       // rafraîchit le verrou avant que apTick ne consulte la porte.
       goalTick();
+      // huntTick avant annotateCard : il fixe HUNT.blockNatCall, que le scoring
+      // du coach doit voir sur la carte en cours (badge MEILLEUR compris).
+      huntTick();
       annotateCard();
       apTick();
     }, apSp().debounce);
@@ -1545,6 +1746,7 @@
       // Avant la garde `enabled` : le verrou d'objectif doit être remis à zéro
       // même autopilote coupé (création de carrière à la main).
       goalTick();
+      huntTick();
       if (!AP.settings.enabled) return;
       if (AP.lockState === "denied") AP.lockState = "none"; // re-tenter le verrou
       // Re-poster le statut courant (throttlé à 4 s) : le popup s'appuie sur

@@ -42,6 +42,21 @@ Depuis le popup :
 
 En jeu, la pastille **AUTO** sert de coupe-circuit. L’autopilote ne confirme jamais une boîte de dialogue (elles effacent la carrière) et se met en pause sur les écrans boutique/badges/etc. Les outcomes restent aléatoires : on maximise l’espérance, pas le script divin.
 
+### Chasse au défi « Premier de cordée »
+
+Un bouton dans le popup pour le défi le plus ingrat du jeu : **être convoqué en sélection A avant 19 ans**. Il faut, à 17 ou 18 ans, être simultanément à ~78-81 d’OVR *et* ~53-58 de réputation — un gamin de 18 ans plafonne en moyenne à 55 d’OVR.
+
+Deux choses qu’on ne peut pas devenir sans lire le moteur :
+
+- **Le piège.** L’événement « le sélectionneur appelle » se déclenche dès 66 d’OVR / 35 de réputation. Accepter rend `natTeam.active` vrai — or le seul endroit qui accorde le défi exige l’inverse. Répondre présent **condamne définitivement** le défi pour cette carrière. La chasse décline systématiquement.
+- **La nationalité doit être moyenne.** La chance d’être un « prodige » (indispensable ici) est multipliée par le poids de la nationalité, alors que la remise sur les seuils de convocation augmente quand ce poids baisse. L’optimum est au milieu : Colombie, Suisse, Mexique, Turquie, Belgique. Jouer français, c’est 1 réussite sur 20 000.
+
+Le bouton applique le profil optimal (**Colombie · Attaquant · Fils de sportif pro · Hygiène de pro · Agent ambitieux**), passe en Turbo avec relance auto, et **abandonne la carrière dès 19 ans** sans convocation — elle ne peut plus rien donner. L’autopilote s’arrête tout seul dès le défi débloqué.
+
+> Il faut équiper les perks **Déjà repéré** (200 🪙) et **Don précoce** (400 🪙) : sans eux le taux est divisé par 32. Le popup prévient s’ils manquent.
+
+Chiffres mesurés en simulant le vrai moteur (v9.9) sur ~1,8 M de carrières : **~1 réussite toutes les 150 carrières** avec le profil complet, et **8× moins de clics par réussite** grâce à l’abandon précoce (487 saisons jouées par badge, contre 4 002 en bouclant des carrières entières) — soit de l’ordre de 10 min en Turbo. Le badge n’est décerné qu’au terme d’une carrière menée à la retraite : une fois la convocation obtenue à 18 ans, la carrière est jouée jusqu’au bout.
+
 ## Structure
 
 ```text

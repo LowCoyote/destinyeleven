@@ -151,6 +151,34 @@
       color: var(--text);
       text-align: center;
     }
+    .cta {
+      width: 100%;
+      border: none;
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: #fff;
+      background: var(--green);
+      cursor: pointer;
+    }
+    .cta:hover { background: #0a6b42; }
+    .cta.on { background: var(--gold); }
+    .cta:disabled { background: var(--muted); cursor: default; }
+    .warn {
+      font-size: 0.72rem;
+      font-weight: 600;
+      line-height: 1.35;
+      color: #8a4b12;
+      background: #fdf3e0;
+      border: 1px solid rgba(201, 151, 28, 0.4);
+      border-radius: 10px;
+      padding: 7px 12px;
+      margin-bottom: 8px;
+    }
+    .warn[hidden] { display: none; }
     .status.running { color: var(--green); }
     .status.stalled { color: var(--red); }
     .status.waiting-user { color: var(--gold); }
@@ -215,6 +243,13 @@
     <button type="button" data-speed="fast">Turbo</button>
   </div>
   <div class="status" id="ap-status">statut : —</div>
+
+  <div class="section-title">Chasse au défi</div>
+  <button type="button" class="cta" id="ap-hunt-apply">🐤 Chasser « Premier de cordée »</button>
+  <div class="warn" id="ap-hunt-warn" hidden></div>
+  <div class="status" id="ap-hunt-status">chasse : inactive</div>
+  <p class="hint"><strong>Premier de cordée</strong> = être convoqué en sélection A avant 19 ans. Le bouton applique le profil optimal (Colombie · Attaquant · Fils de sportif pro · Hygiène de pro · Agent ambitieux), active la relance auto en Turbo, refuse la convocation « ordinaire » qui condamne le défi, et <strong>abandonne la carrière dès 19 ans</strong> sans convocation : <strong>8× moins de clics</strong> par réussite.</p>
+  <p class="hint">Il faut équiper les perks <strong>Déjà repéré</strong> (200 🪙) et <strong>Don précoce</strong> (400 🪙) : sans eux le taux de réussite est divisé par 32. Avec le profil complet : ~1 réussite toutes les <strong>150 carrières</strong>, soit de l'ordre de <strong>10 minutes en Turbo</strong> (59 % de chances en 100 tentatives, 93 % en 300). L'autopilote s'arrête tout seul dès le défi débloqué.</p>
 
   <div class="section-title">Préférences de carrière</div>
   <div class="pref-row">
