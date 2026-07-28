@@ -12,7 +12,7 @@
     speed: "normal",
     goalEnabled: false,
     goalOvr: 90,
-    huntEarlyCap: false,
+    huntTarget: "",
     prefs: {
       nationality: "fr",
       position: "att",
@@ -22,17 +22,26 @@
     },
   };
 
-  // Profil optimal pour le défi « Premier de cordée », mesuré en simulant le
-  // moteur du jeu : ~1 réussite / 120-150 carrières, contre 1 / 20 000 avec un
-  // profil français sans perk. La nationalité doit être de poids MOYEN — la
-  // chance d'être un prodige est multipliée par ce poids, alors que la remise
-  // sur les seuils de convocation augmente quand il baisse.
-  const HUNT_PRESET = {
-    nationality: "co",
-    position: "att",
-    origin: "sportif",
-    lifestyle: "pro",
-    entourage: "shark",
+  // Profils optimaux mesurés en simulant le moteur du jeu. `rate` = probabilité
+  // par carrière, utilisée pour afficher la progression cumulée de la chasse.
+  const HUNT_META = {
+    early_cap: {
+      label: "🐤 Chasser « Premier de cordée »",
+      short: "Premier de cordée",
+      rate: 0.007,
+      // Nationalité de poids MOYEN : la chance d'être un prodige est multipliée
+      // par ce poids, alors que la remise sur les seuils de convocation augmente
+      // quand il baisse — l'optimum est au milieu, pas la France.
+      preset: { nationality: "co", position: "att", origin: "sportif", lifestyle: "pro", entourage: "shark" },
+    },
+    triple: {
+      label: "🎯 Chasser « Triplé mythique »",
+      short: "Triplé mythique",
+      rate: 0.004,
+      // Ici la nationalité doit être FORTE : le poids CDM intervient au carré
+      // dans le tirage du Mondial. France, Brésil et Argentine sont à égalité.
+      preset: { nationality: "fr", position: "def", origin: "quartier", lifestyle: "pro", entourage: "shark" },
+    },
   };
   const HUNT_PERKS = [["scout", "Déjà repéré"], ["gifted", "Don précoce"]];
 
@@ -89,7 +98,10 @@
   const apGoalOvr = document.getElementById("ap-goal-ovr");
   const speedRow = document.getElementById("ap-speed");
   const statusEl = document.getElementById("ap-status");
-  const huntBtn = document.getElementById("ap-hunt-apply");
+  const huntBtns = {
+    early_cap: document.getElementById("ap-hunt-early_cap"),
+    triple: document.getElementById("ap-hunt-triple"),
+  };
   const huntWarn = document.getElementById("ap-hunt-warn");
   const huntStatusEl = document.getElementById("ap-hunt-status");
   const prefSelects = {
@@ -119,7 +131,10 @@
       goalOvr: typeof s.goalOvr === "number" && Number.isFinite(s.goalOvr)
         ? Math.max(60, Math.min(99, Math.round(s.goalOvr)))
         : d.goalOvr,
-      huntEarlyCap: s.huntEarlyCap === true,
+      // Migration : la première version de la chasse n'avait qu'un booléen
+      huntTarget: HUNT_META[s.huntTarget]
+        ? s.huntTarget
+        : (s.huntEarlyCap === true ? "early_cap" : ""),
       prefs: {
         nationality: typeof p.nationality === "string" ? p.nationality : d.prefs.nationality,
         position: typeof p.position === "string" ? p.position : d.prefs.position,
@@ -174,57 +189,63 @@
   }
 
   function renderHunt() {
-    const on = settings.huntEarlyCap;
-    huntBtn.classList.toggle("on", on);
-    huntBtn.textContent = on
-      ? "⏹ Arrêter la chasse"
-      : "🐤 Chasser « Premier de cordée »";
+    const active = settings.huntTarget;
+    const meta = HUNT_META[active] || null;
+    // La progression publiée par la page peut concerner l'autre cible : ne s'y
+    // fier que si elle correspond à la chasse en cours.
+    const h = hunt && (!hunt.target || hunt.target === active) ? hunt : null;
+    const done = !!(h && h.badge);
 
-    if (hunt && hunt.badge) {
-      huntBtn.textContent = "✔ Défi déjà débloqué";
-      huntBtn.disabled = true;
+    for (const [target, btn] of Object.entries(huntBtns)) {
+      if (!btn) continue;
+      const isActive = target === active;
+      btn.classList.toggle("on", isActive);
+      btn.disabled = done && isActive;
+      btn.textContent = done && isActive
+        ? "✔ Défi débloqué"
+        : isActive ? "⏹ Arrêter la chasse" : HUNT_META[target].label;
+    }
+
+    if (!meta) {
       huntWarn.hidden = true;
-      huntStatusEl.textContent = "chasse : défi débloqué 🎉";
-      huntStatusEl.className = "status goal";
-      return;
-    }
-    huntBtn.disabled = false;
-
-    // Avertissements : ce sont les deux erreurs qui coûtent le plus cher.
-    const problems = [];
-    if (hunt && Array.isArray(hunt.perks)) {
-      const missing = HUNT_PERKS.filter(([id]) => !hunt.perks.includes(id));
-      if (missing.length) {
-        const owned = hunt.owned || [];
-        problems.push(
-          "Perks à équiper : " +
-            missing
-              .map(([id, name]) => name + (owned.includes(id) ? "" : " (à acheter)"))
-              .join(", ") +
-            " — sans eux, réussite ÷32."
-        );
-      }
-    }
-    const off = Object.entries(HUNT_PRESET).filter(([k, v]) => settings.prefs[k] !== v);
-    if (off.length) {
-      problems.push("Profil modifié (" + off.length + " réglage" + (off.length > 1 ? "s" : "") +
-        ") : le bouton restaure le profil optimal.");
-    }
-    huntWarn.hidden = !(on && problems.length);
-    huntWarn.textContent = problems.join(" ");
-
-    if (!on) {
       huntStatusEl.textContent = "chasse : inactive";
       huntStatusEl.className = "status";
       return;
     }
-    const n = hunt ? hunt.attempts : 0;
-    let txt = "tentative " + (n + 1);
-    if (hunt && hunt.flagged) txt += " · défi acquis, carrière à finir";
-    // Repère de progression : 0,7 %/carrière → chance cumulée sur n tentatives
-    else if (n > 0) txt += " · " + Math.round(100 * (1 - Math.pow(1 - 0.007, n))) + " % de chances écoulées";
+    if (done) {
+      huntWarn.hidden = true;
+      huntStatusEl.textContent = "chasse : « " + meta.short + " » débloqué 🎉";
+      huntStatusEl.className = "status goal";
+      return;
+    }
+
+    // Avertissements : les deux erreurs qui coûtent le plus cher.
+    const problems = [];
+    if (h && Array.isArray(h.perks)) {
+      const missing = HUNT_PERKS.filter(([id]) => !h.perks.includes(id));
+      if (missing.length) {
+        const owned = h.owned || [];
+        problems.push(
+          "Perks à équiper : " +
+            missing.map(([id, name]) => name + (owned.includes(id) ? "" : " (à acheter)")).join(", ") +
+            "."
+        );
+      }
+    }
+    const off = Object.entries(meta.preset).filter(([k, v]) => settings.prefs[k] !== v);
+    if (off.length) {
+      problems.push("Profil modifié (" + off.length + " réglage" + (off.length > 1 ? "s" : "") +
+        ") : recliquez le bouton pour restaurer le profil optimal.");
+    }
+    huntWarn.hidden = !problems.length;
+    huntWarn.textContent = problems.join(" ");
+
+    const n = h ? h.attempts : 0;
+    let txt = meta.short + " · tentative " + (n + 1);
+    if (h && h.flagged) txt += " · défi acquis, carrière à finir";
+    else if (n > 0) txt += " · " + Math.round(100 * (1 - Math.pow(1 - meta.rate, n))) + " % de chances écoulées";
     huntStatusEl.textContent = "chasse : " + txt;
-    huntStatusEl.className = "status " + (hunt && hunt.flagged ? "goal" : "running");
+    huntStatusEl.className = "status " + (h && h.flagged ? "goal" : "running");
   }
 
   function renderStatus(status) {
@@ -270,7 +291,7 @@
       const stored = {
         loop: s.loop, background: s.background, speed: s.speed,
         goalEnabled: s.goalEnabled, goalOvr: s.goalOvr,
-        huntEarlyCap: s.huntEarlyCap, prefs: s.prefs,
+        huntTarget: s.huntTarget, prefs: s.prefs,
       };
       s.enabled = settings.enabled;
       settings = s;
@@ -316,21 +337,24 @@
 
   // Un seul geste : profil optimal + relance auto + Turbo + chasse + autopilote.
   // `enabled` a sa propre clé (jamais dans l'objet réglages) — deux écritures.
-  huntBtn.addEventListener("click", () => {
-    const turningOn = !settings.huntEarlyCap;
-    saveSettings((s) => {
-      s.huntEarlyCap = turningOn;
-      if (turningOn) {
-        s.loop = true;
-        s.speed = "fast";
-        s.prefs = { ...s.prefs, ...HUNT_PRESET };
-      }
+  for (const [target, btn] of Object.entries(huntBtns)) {
+    if (!btn) continue;
+    btn.addEventListener("click", () => {
+      const turningOn = settings.huntTarget !== target;
+      saveSettings((s) => {
+        s.huntTarget = turningOn ? target : "";
+        if (turningOn) {
+          s.loop = true;
+          s.speed = "fast";
+          s.prefs = { ...s.prefs, ...HUNT_META[target].preset };
+        }
+      });
+      settings.enabled = turningOn;
+      chrome.storage.sync.set({ [AP_ENABLED_KEY]: turningOn });
+      renderControls();
+      renderHunt();
     });
-    settings.enabled = turningOn;
-    chrome.storage.sync.set({ [AP_ENABLED_KEY]: turningOn });
-    renderControls();
-    renderHunt();
-  });
+  }
 
   apLoop.addEventListener("change", () => {
     saveSettings((s) => { s.loop = apLoop.checked; });

@@ -14,7 +14,7 @@
     speed: "normal",
     goalEnabled: false,
     goalOvr: 90,
-    huntEarlyCap: false,
+    huntTarget: "",
     prefs: {
       nationality: "fr",
       position: "att",
@@ -39,7 +39,11 @@
       goalOvr: typeof s.goalOvr === "number" && Number.isFinite(s.goalOvr)
         ? Math.max(60, Math.min(99, Math.round(s.goalOvr)))
         : d.goalOvr,
-      huntEarlyCap: s.huntEarlyCap === true,
+      // Garder cette liste synchronisée avec HUNT_TARGETS (inject.js).
+      // Migration : la première version de la chasse n'avait qu'un booléen.
+      huntTarget: ["early_cap", "triple"].includes(s.huntTarget)
+        ? s.huntTarget
+        : (s.huntEarlyCap === true ? "early_cap" : ""),
       prefs: {
         nationality: typeof p.nationality === "string" ? p.nationality : d.prefs.nationality,
         position: typeof p.position === "string" ? p.position : d.prefs.position,
@@ -199,6 +203,7 @@
       safe(() =>
         chrome.storage.local.set({
           d11HuntProgress: {
+            target: ["early_cap", "triple"].includes(h.target) ? h.target : "",
             badge: h.badge === true,
             flagged: h.flagged === true,
             attempts: Math.max(0, Math.min(99999, Number(h.attempts) || 0)),

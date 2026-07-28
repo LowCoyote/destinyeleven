@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Coach Destiny Eleven",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Recommande les meilleurs choix sur Destiny Eleven pour maximiser votre carrière. Autopilote et chasse aux défis optionnels.",
   "permissions": ["storage"],
   "host_permissions": [

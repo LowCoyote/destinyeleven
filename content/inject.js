@@ -22,27 +22,44 @@
   const PROGRESS_KEY = "destinDeChampion_progress"; // JSON clair, écrit par le jeu
   const LEVEL_RANK = { regional: 0, d2: 1, d1: 2, elite: 3 };
 
-  /* ----- chasse au défi « Premier de cordée » -----------------------------
-   * Mesuré en simulant le vrai moteur (v9.9) : le flag `early_cap` n'est posé
-   * qu'à un seul endroit, dans Engine.advanceYear, si la convocation en A tombe
-   * à 17 ou 18 ans — il faut y être à OVR ~78-81 ET réputation ~53-58. Deux
-   * conséquences pilotables :
+  /* ----- chasse aux défis -------------------------------------------------
+   * Chaque cible décrit un badge et la façon dont l'autopilote doit dévier de
+   * sa politique « maximiser la carrière » pour l'obtenir. Tous les chiffres
+   * ci-dessous sont mesurés en simulant le vrai moteur du jeu (v9.9).
+   *
+   * « Premier de cordée » (early_cap) : le flag n'est posé qu'à un seul endroit,
+   * dans Engine.advanceYear, si la convocation en A tombe à 17 ou 18 ans — il
+   * faut y être à OVR ~78-81 ET réputation ~53-58. Deux conséquences :
    *   1. le fx `natCall` (événement « le sélectionneur appelle », dès OVR 66 /
    *      rép. 35) rend `natTeam.active` vrai SANS poser le flag, et le contrôle
    *      qui le pose exige `!natTeam.active` → accepter tue le défi pour de bon ;
-   *   2. passé 19 ans sans le flag, la carrière ne peut plus rien donner : la
-   *      rejouer jusqu'à la retraite coûte ~20 saisons pour rien.
-   * D'où : refus systématique de natCall, puis abandon dès 19 ans. Mesuré sur
-   * 120 000 carrières : 487 saisons jouées par badge décroché, contre 4 002 en
-   * bouclant des carrières entières — 8,2× moins de clics, pour un taux de
-   * réussite inchangé (~0,64 % par carrière avec le profil optimal). */
-  const HUNT_FLAG = "early_cap";
-  const HUNT_DEADLINE_AGE = 19; // à 19 ans, le contrôle des 18 ans est passé
+   *   2. passé 19 ans sans le flag, la carrière ne peut plus rien donner.
+   * D'où : refus de natCall puis abandon dès 19 ans. 487 saisons jouées par
+   * badge, contre 4 002 en bouclant des carrières entières (×8,2 moins de clics).
+   *
+   * « Triplé mythique » (triple) : championnat + Coupe des Champions + Coupe du
+   * Monde la MÊME saison. La CDM n'a lieu que les années ≡ 2 (mod 4), donc aux
+   * âges 16, 20, 24, 28, 32, 36, 40 — et 94 % de la probabilité se joue à partir
+   * de 28 ans, dont 47 % aux Mondiaux de 36 et 40 ans. Le levier dominant est
+   * donc de NE PAS raccrocher à 34 ans : jouer jusqu'à 40 vaut ×1,9. Ici aucune
+   * règle d'abandon précoce n'aide (mesuré) — les carrières mal parties finissent
+   * par rapporter, on les joue donc jusqu'au bout. ~1 réussite / 265 carrières. */
+  const HUNT_TARGETS = {
+    early_cap: { badge: "early_cap", deadlineAge: 19, blocksNatCall: true, playUntil: 0 },
+    // playUntil : âge jusqu'auquel refuser la retraite (dernier Mondial à 40 ans),
+    // puis raccrocher — les saisons 41-42 ne contiennent aucune CDM.
+    triple: { badge: "triple", deadlineAge: 0, blocksNatCall: false, playUntil: 40 },
+  };
   // Plancher entre deux abandons (un abandon = un rechargement de page). Un
   // emballement est déjà structurellement impossible — après le reload la
-  // sauvegarde n'existe plus, donc plus aucune carrière de 19 ans à abandonner —
+  // sauvegarde n'existe plus, donc plus aucune carrière trop âgée à abandonner —
   // ceci ne couvre que le cas pathologique d'une sauvegarde qui ne s'effacerait pas.
   const HUNT_ABANDON_FLOOR = 1500;
+  // Coupe des Champions : le pays du club multiplie la chance de la gagner.
+  // 1 partout, sauf ces deux-là — un club d'élite portugais ou néerlandais
+  // divise par ~3 la seule composante déjà la plus rare du triplé.
+  const CONT_MULT = { pt: 0.3, nl: 0.35 };
+  const isWcYear = (year) => Number(year) % 4 === 2;
 
   const TURBO_CAP = 10; // plafond appliqué aux temporisations du jeu
   const TURBO_MAX = 999; // au-delà : intact (1000 = revokeObjectURL, 2500 = libellé)
@@ -76,7 +93,7 @@
     speed: "normal",
     goalEnabled: false,
     goalOvr: 90,
-    huntEarlyCap: false,
+    huntTarget: "", // "" | "early_cap" | "triple"
     prefs: {
       nationality: "fr",
       position: "att",
@@ -260,7 +277,9 @@
     // En chasse, une convocation « ordinaire » condamne le défi : le flag
     // early_cap ne se pose que via Engine.advanceYear, qui exige !natTeam.active.
     if (fx.natCall) score += HUNT.blockNatCall ? -400 : 10;
-    if (fx.natRetire) score -= 6;
+    // En chasse du triplé, la sélection est la porte d'entrée de la Coupe du
+    // Monde : y renoncer ferme définitivement le défi.
+    if (fx.natRetire) score -= HUNT.playUntil ? 200 : 6;
     if (fx.retire) score -= 40;
     if (fx.end) score -= 1000;
     if (fx.inj) score -= 2.5 * fx.inj;
@@ -269,8 +288,14 @@
 
     if (fx.trait) {
       score += TRAIT_BONUS[fx.trait] != null ? TRAIT_BONUS[fx.trait] : 6;
+      // `clutch` pèse deux fois sur un titre mondial : +0,15 sur le poids
+      // « champion » du tirage de la CDM et +0,08 sur la finale au penalty.
+      if (fx.trait === "clutch" && HUNT.playUntil) score += 20;
     }
     if (fx.flag) score += 4;
+    // `wc_fresh` (« se préserver pour le Mondial ») : +0,1 sur le facteur CDM,
+    // mais consommé dès le Mondial suivant — ne vaut rien hors année de CDM.
+    if (fx.flag === "wc_fresh" && HUNT.playUntil && HUNT.wcYear) score += 20;
     if (fx.clearFlag) score += 1;
     if (fx.archetype) score += 8;
     if (fx.salaryMult && fx.salaryMult > 1) score += 2 * (fx.salaryMult - 1);
@@ -481,7 +506,37 @@
     return parseLevelText(hint ? hint.textContent : "");
   }
 
+  // Le bouton d'offre contient le nom du club en clair : on le retrouve dans la
+  // table CLUBS du jeu (accessible, on tourne dans le monde MAIN) pour connaître
+  // son pays. Le nom le plus long gagne — « Milan » est un préfixe d'autres noms.
+  function clubCountryFromButton(btn) {
+    const clubs = typeof CLUBS !== "undefined" ? CLUBS : null;
+    if (!clubs) return null;
+    const txt = normalizeText(btn.textContent);
+    let best = null;
+    for (const c of clubs) {
+      const name = normalizeText(c.name);
+      if (!name || !txt.includes(name)) continue;
+      if (!best || name.length > normalizeText(best.name).length) best = c;
+    }
+    return best ? best.countryId : null;
+  }
+
   function scoreMercatoButton(btn, career) {
+    // En chasse du triplé, l'âge de retraite est LE levier : 94 % de la
+    // probabilité se joue à partir de 28 ans et 47 % aux Mondiaux de 36 et
+    // 40 ans. Jouer jusqu'à 40 au lieu de raccrocher à 34 vaut ×1,9. Passé le
+    // dernier Mondial, on raccroche : les saisons 41-42 ne rapportent rien.
+    if (HUNT.playUntil && career && typeof career.age === "number") {
+      if (btn.id === "btn-continue-career") {
+        const ev = career.age < HUNT.playUntil ? 200 : -50;
+        return { ev, worst: ev, endP: 0, tone: ev > 0 ? "great" : "bad" };
+      }
+      if (btn.id === "btn-retire-now") {
+        const ev = career.age >= HUNT.playUntil ? 60 : -200;
+        return { ev, worst: ev, endP: 0, tone: ev > 0 ? "good" : "bad" };
+      }
+    }
     if (btn.id === "btn-continue-career") {
       const age = career ? career.age : 32;
       const ovr = career && Engine() ? Engine().ovr(career) : 70;
@@ -524,6 +579,12 @@
     // Exotic money bump already in hint
     if (normalizeText((btn.querySelector(".opt-hint") || {}).textContent || "").includes("exotique")) {
       ev += 2; // money, but visibility mixed
+    }
+    // Chasse au triplé : à niveau égal, fuir le Portugal et les Pays-Bas, dont
+    // les clubs d'élite voient leur chance de Coupe des Champions divisée par ~3.
+    if (HUNT.playUntil) {
+      const mult = CONT_MULT[clubCountryFromButton(btn)];
+      if (mult != null) ev -= 14 * (1 - mult);
     }
 
     return {
@@ -804,15 +865,20 @@
   };
 
   const HUNT = {
-    // Relu à chaque tick par careerFxScore : refuser natCall tant que le défi
-    // est jouable. Faux hors chasse → le scoring normal est inchangé.
-    blockNatCall: false,
+    // Relus à chaque tick par le scoring. Tous neutres hors chasse → la
+    // politique normale du coach est alors inchangée.
+    blockNatCall: false, // refuser natCall tant que « Premier de cordée » est jouable
+    wcYear: false,       // année de Coupe du Monde : « se préserver » devient utile
+    playUntil: 0,        // âge jusqu'auquel refuser la retraite (0 = politique normale)
     done: false, // badge présent dans la progression du jeu : plus rien à chasser
-    flagged: false, // flag early_cap posé sur la carrière en cours
-    attempts: 0,
+    flagged: false, // objectif déjà atteint sur la carrière en cours
+    abandons: 0,      // carrières abandonnées par la chasse (fenêtre fermée)
+    baseCareers: 0,   // `careersPlayed` du jeu au démarrage de la chasse
     lastAbandonAt: 0,
     lastPostAt: 0,
   };
+
+  const huntSpec = () => HUNT_TARGETS[AP.settings.huntTarget] || null;
 
   function normalizeApSettings(raw) {
     const s = raw && typeof raw === "object" ? raw : {};
@@ -830,7 +896,8 @@
       goalOvr: typeof s.goalOvr === "number" && Number.isFinite(s.goalOvr)
         ? Math.max(60, Math.min(99, Math.round(s.goalOvr)))
         : d.goalOvr,
-      huntEarlyCap: s.huntEarlyCap === true,
+      // Migration : la première version de la chasse n'avait qu'un booléen
+      huntTarget: HUNT_TARGETS[s.huntTarget] ? s.huntTarget : (s.huntEarlyCap === true ? "early_cap" : ""),
       prefs: {
         nationality: typeof p.nationality === "string" ? p.nationality : d.prefs.nationality,
         position: typeof p.position === "string" ? p.position : d.prefs.position,
@@ -1065,7 +1132,7 @@
       if (goalReached()) return null;
       // Défi débloqué à l'instant : ne pas relancer par-dessus la fiche qui
       // l'annonce (huntTick coupe l'autopilote, mais au tick suivant).
-      if (AP.settings.huntEarlyCap && badgeUnlocked()) return null;
+      if (AP.settings.huntTarget && badgeUnlocked()) return null;
       const sp = apSp();
       if (Date.now() - AP.lastUserPointerAt < sp.politeMs) return null;
       const replay = document.getElementById("btn-replay");
@@ -1408,7 +1475,8 @@
     try {
       const o = JSON.parse(localStorage.getItem(HUNT_MIRROR));
       if (o && typeof o === "object") {
-        HUNT.attempts = Number(o.attempts) > 0 ? Math.min(99999, Math.round(o.attempts)) : 0;
+        HUNT.abandons = Number(o.abandons) > 0 ? Math.min(99999, Math.round(o.abandons)) : 0;
+        HUNT.baseCareers = Number(o.baseCareers) > 0 ? Math.round(o.baseCareers) : 0;
         HUNT.lastAbandonAt = Number(o.lastAbandonAt) || 0;
       }
     } catch (_) {}
@@ -1418,9 +1486,20 @@
     try {
       localStorage.setItem(
         HUNT_MIRROR,
-        JSON.stringify({ attempts: HUNT.attempts, lastAbandonAt: HUNT.lastAbandonAt })
+        JSON.stringify({ abandons: HUNT.abandons, baseCareers: HUNT.baseCareers,
+          lastAbandonAt: HUNT.lastAbandonAt })
       );
     } catch (_) {}
+  }
+
+  // Tentatives = carrières abandonnées (fenêtre fermée) + carrières menées à
+  // leur terme depuis le début de la chasse. Les deux sont disjointes : une
+  // carrière abandonnée n'atteint jamais la fin, donc n'incrémente pas
+  // `careersPlayed` côté jeu.
+  function huntAttempts() {
+    const p = gameProgress();
+    const played = p && Number(p.careersPlayed) > 0 ? Math.round(p.careersPlayed) : 0;
+    return HUNT.abandons + Math.max(0, played - HUNT.baseCareers);
   }
 
   // Progression du jeu : JSON clair (pas la sauvegarde chiffrée).
@@ -1433,8 +1512,10 @@
   }
 
   function badgeUnlocked() {
+    const spec = huntSpec();
+    if (!spec) return false;
     const p = gameProgress();
-    return !!(p && Array.isArray(p.unlockedBadges) && p.unlockedBadges.includes(HUNT_FLAG));
+    return !!(p && Array.isArray(p.unlockedBadges) && p.unlockedBadges.includes(spec.badge));
   }
 
   // Publié vers le popup : état de la chasse + perks équipés (le taux de réussite
@@ -1448,9 +1529,10 @@
       {
         type: "d11-hunt-progress",
         hunt: {
+          target: AP.settings.huntTarget,
           badge: HUNT.done,
           flagged: HUNT.flagged,
-          attempts: HUNT.attempts,
+          attempts: huntAttempts(),
           perks: p && Array.isArray(p.equippedPerks) ? p.equippedPerks.slice(0, 8) : [],
           owned: p && Array.isArray(p.ownedPerks) ? p.ownedPerks.slice(0, 16) : [],
           updatedAt: now,
@@ -1469,7 +1551,7 @@
     // Plancher dur : un abandon = un rechargement de page. Borne les reloads à
     // 1 / 2,5 s quoi qu'il arrive (bug de lecture d'âge, sauvegarde figée…).
     if (now - HUNT.lastAbandonAt < HUNT_ABANDON_FLOOR) return;
-    HUNT.attempts++;
+    HUNT.abandons++;
     HUNT.lastAbandonAt = now;
     saveHuntState();
     try {
@@ -1480,60 +1562,92 @@
     } catch (_) {}
     postHuntProgress(true);
     setStatus("hunt", reason);
-    console.info("[Coach D11] chasse : tentative " + HUNT.attempts + " abandonnée (" + reason + ")");
+    console.info("[Coach D11] chasse : tentative " + huntAttempts() + " abandonnée (" + reason + ")");
     location.reload();
   }
 
+  // Le triplé est acquis dès qu'une saison cumule les trois trophées — même
+  // test que le jeu, qui ne le vérifie qu'à la fin de la carrière.
+  function tripleDone(c) {
+    if (!c || !Array.isArray(c.seasons)) return false;
+    return c.seasons.some((s) => {
+      const t = s && Array.isArray(s.trophies) ? s.trophies : null;
+      return !!t && t.includes("league") && t.includes("continental") && t.includes("worldCup");
+    });
+  }
+
+  function huntReset() {
+    HUNT.blockNatCall = false;
+    HUNT.wcYear = false;
+    HUNT.playUntil = 0;
+    HUNT.flagged = false;
+  }
+
   function huntTick() {
-    if (!AP.settings.huntEarlyCap) {
-      HUNT.blockNatCall = false;
-      HUNT.flagged = false;
-      return;
-    }
+    const spec = huntSpec();
+    if (!spec) { huntReset(); return; }
 
     // Terminal : le badge est dans la progression du jeu → il a bien été
     // décerné (les badges ne sont calculés qu'à la fin d'une carrière menée à
     // son terme). On coupe l'autopilote plutôt que de relancer dans le vide.
     if (badgeUnlocked()) {
       HUNT.done = true;
-      HUNT.blockNatCall = false;
+      huntReset();
       postHuntProgress(true);
       if (AP.settings.enabled) {
         applyApSettings({ ...AP.settings, enabled: false });
         window.postMessage({ type: "d11-autopilot-set", patch: { enabled: false } }, "*");
       }
-      setStatus("hunt-done", "défi débloqué en " + HUNT.attempts + " tentatives");
+      setStatus("hunt-done", "défi débloqué en " + huntAttempts() + " tentatives");
       return;
     }
+
+    // La politique de retraite ne dépend pas de la carrière en cours : l'armer
+    // avant toute sortie, sinon l'écran de choix des 34 ans passerait au travers.
+    HUNT.playUntil = spec.playUntil || 0;
 
     const c = getCareer(); // mémoïsé
     if (!c) {
       // Écrans de création / accueil : pas de carrière à juger.
       HUNT.flagged = false;
-      HUNT.blockNatCall = true; // par défaut prudent dès la 1ʳᵉ carte
+      HUNT.wcYear = false;
+      HUNT.blockNatCall = spec.blocksNatCall; // par défaut prudent dès la 1ʳᵉ carte
       postHuntProgress(false);
       return;
     }
 
-    HUNT.flagged = !!(c.flags && c.flags[HUNT_FLAG]);
+    HUNT.wcYear = isWcYear(c.year);
+    HUNT.flagged = spec.badge === "triple"
+      ? tripleDone(c)
+      : !!(c.flags && c.flags[spec.badge]);
+
     const nat = c.natTeam || {};
-    // Ne bloquer que si le défi est encore jouable : une fois le flag acquis
-    // (ou la sélection A déjà active), natCall reprend sa valeur normale.
-    HUNT.blockNatCall = !HUNT.flagged && !nat.active && !nat.retired;
+    // Ne bloquer natCall que si le défi concerné est encore jouable : une fois
+    // le flag acquis (ou la sélection A déjà active), il reprend sa valeur normale.
+    HUNT.blockNatCall = spec.blocksNatCall && !HUNT.flagged && !nat.active && !nat.retired;
     postHuntProgress(false);
 
-    // Flag acquis : il reste à mener la carrière à la retraite, sinon le badge
-    // n'est jamais calculé. L'autopilote normal s'en charge — rien à forcer ici
-    // (la pastille passe à « CHASSE ★», le popup détaille l'état).
-    if (HUNT.flagged) return;
+    // Objectif acquis : il reste à mener la carrière à la retraite, sinon le
+    // badge n'est jamais calculé. L'autopilote normal s'en charge — rien à
+    // forcer ici (la pastille passe à « CHASSE ★», le popup détaille l'état).
+    if (HUNT.flagged) {
+      // Le triplé est dans la poche : plus une seule saison à jouer au-delà.
+      if (spec.badge === "triple") HUNT.playUntil = Math.min(HUNT.playUntil, c.age || 0);
+      return;
+    }
+
+    // Abandon précoce : seulement pour les défis à fenêtre fermée (early_cap).
+    // Mesuré : pour le triplé, aucune règle d'abandon n'améliore l'efficacité —
+    // les carrières mal parties finissent par rapporter, on les joue en entier.
+    if (!spec.deadlineAge) return;
 
     // L'abandon recharge la page : réservé à l'autopilote. En jeu manuel, la
-    // chasse se contente de refuser natCall et d'afficher l'état.
+    // chasse se contente d'ajuster les recommandations et d'afficher l'état.
     if (
       AP.settings.enabled &&
       !AP.orphan &&
       typeof c.age === "number" &&
-      c.age >= HUNT_DEADLINE_AGE &&
+      c.age >= spec.deadlineAge &&
       !c.careerEnded
     ) {
       huntAbandon(c.age + " ans sans convocation");
@@ -1622,7 +1736,7 @@
     el.classList.toggle("waiting", st === "waiting-user");
     el.classList.toggle("goal", st === "goal" || st === "hunt-done");
     el.classList.toggle("paused", st === "paused" || st === "background" || st === "idle");
-    const hunting = AP.settings.huntEarlyCap && !HUNT.done;
+    const hunting = !!AP.settings.huntTarget && !HUNT.done;
     el.textContent =
       st === "hunt-done" ? "AUTO · DÉFI ✔" :
       st === "goal" ? "AUTO · OBJECTIF ✔" :
@@ -1630,7 +1744,7 @@
       st === "waiting-user" ? "AUTO · EN ATTENTE" :
       st === "paused" || st === "background" ? "AUTO · PAUSE" :
       hunting && HUNT.flagged ? "AUTO · CHASSE ★" : // flag acquis, on finit la carrière
-      hunting ? "AUTO · CHASSE " + (HUNT.attempts + 1) :
+      hunting ? "AUTO · CHASSE " + (huntAttempts() + 1) :
       goalReached() ? "AUTO · ON ★" : // verrou armé, la carrière se termine
       "AUTO · ON";
     el.title = AP.status.detail || "Cliquer pour couper l'autopilote";
@@ -1641,13 +1755,15 @@
   function applyApSettings(next) {
     const wasEnabled = AP.settings.enabled;
     const wasSpeed = AP.settings.speed;
-    const wasHunting = AP.settings.huntEarlyCap;
+    const wasHunting = AP.settings.huntTarget;
     AP.settings = normalizeApSettings(next);
-    if (AP.settings.huntEarlyCap) {
+    if (AP.settings.huntTarget) {
       HUNT.done = badgeUnlocked();
-      // Démarrer une chasse remet le compteur de tentatives à zéro
-      if (!wasHunting) {
-        HUNT.attempts = 0;
+      // Changer de cible (ou démarrer) remet le compteur de tentatives à zéro
+      if (wasHunting !== AP.settings.huntTarget) {
+        const p = gameProgress();
+        HUNT.abandons = 0;
+        HUNT.baseCareers = p && Number(p.careersPlayed) > 0 ? Math.round(p.careersPlayed) : 0;
         HUNT.lastAbandonAt = 0;
         saveHuntState();
       }

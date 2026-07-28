@@ -42,20 +42,32 @@ Depuis le popup :
 
 En jeu, la pastille **AUTO** sert de coupe-circuit. L’autopilote ne confirme jamais une boîte de dialogue (elles effacent la carrière) et se met en pause sur les écrans boutique/badges/etc. Les outcomes restent aléatoires : on maximise l’espérance, pas le script divin.
 
-### Chasse au défi « Premier de cordée »
+### Chasse aux défis
 
-Un bouton dans le popup pour le défi le plus ingrat du jeu : **être convoqué en sélection A avant 19 ans**. Il faut, à 17 ou 18 ans, être simultanément à ~78-81 d’OVR *et* ~53-58 de réputation — un gamin de 18 ans plafonne en moyenne à 55 d’OVR.
+Deux boutons dans le popup, pour les deux défis les plus ingrats du jeu. Chacun applique un profil de carrière optimal, passe en Turbo avec relance auto, dévie les recommandations vers le défi visé, et **s'arrête tout seul dès qu'il est débloqué**. Les deux exigent les perks **Déjà repéré** (200 🪙) et **Don précoce** (400 🪙) équipés — le popup prévient s'ils manquent.
 
-Deux choses qu’on ne peut pas devenir sans lire le moteur :
+Tous les chiffres ci-dessous sont mesurés en simulant le vrai moteur du jeu (v9.9), pas estimés.
 
-- **Le piège.** L’événement « le sélectionneur appelle » se déclenche dès 66 d’OVR / 35 de réputation. Accepter rend `natTeam.active` vrai — or le seul endroit qui accorde le défi exige l’inverse. Répondre présent **condamne définitivement** le défi pour cette carrière. La chasse décline systématiquement.
-- **La nationalité doit être moyenne.** La chance d’être un « prodige » (indispensable ici) est multipliée par le poids de la nationalité, alors que la remise sur les seuils de convocation augmente quand ce poids baisse. L’optimum est au milieu : Colombie, Suisse, Mexique, Turquie, Belgique. Jouer français, c’est 1 réussite sur 20 000.
+#### 🐤 Premier de cordée — *être convoqué en sélection A avant 19 ans*
 
-Le bouton applique le profil optimal (**Colombie · Attaquant · Fils de sportif pro · Hygiène de pro · Agent ambitieux**), passe en Turbo avec relance auto, et **abandonne la carrière dès 19 ans** sans convocation — elle ne peut plus rien donner. L’autopilote s’arrête tout seul dès le défi débloqué.
+Il faut, à 17 ou 18 ans, être simultanément à ~78-81 d'OVR *et* ~53-58 de réputation — un gamin de 18 ans plafonne en moyenne à 55 d'OVR. Deux choses qu'on ne peut pas deviner sans lire le moteur :
 
-> Il faut équiper les perks **Déjà repéré** (200 🪙) et **Don précoce** (400 🪙) : sans eux le taux est divisé par 32. Le popup prévient s’ils manquent.
+- **Le piège.** L'événement « le sélectionneur appelle » se déclenche dès 66 d'OVR / 35 de réputation. Accepter rend `natTeam.active` vrai — or le seul endroit qui accorde le défi exige l'inverse. Répondre présent **condamne définitivement** le défi pour cette carrière. La chasse décline systématiquement.
+- **La nationalité doit être moyenne.** La chance d'être un « prodige » (indispensable ici) est multipliée par le poids de la nationalité, alors que la remise sur les seuils de convocation augmente quand ce poids baisse. L'optimum est au milieu : Colombie, Suisse, Mexique, Turquie, Belgique. Jouer français, c'est 1 réussite sur 20 000.
 
-Chiffres mesurés en simulant le vrai moteur (v9.9) sur ~1,8 M de carrières : **~1 réussite toutes les 150 carrières** avec le profil complet, et **8× moins de clics par réussite** grâce à l’abandon précoce (487 saisons jouées par badge, contre 4 002 en bouclant des carrières entières) — soit de l’ordre de 10 min en Turbo. Le badge n’est décerné qu’au terme d’une carrière menée à la retraite : une fois la convocation obtenue à 18 ans, la carrière est jouée jusqu’au bout.
+Profil : **Colombie · Attaquant · Fils de sportif pro · Hygiène de pro · Agent ambitieux**. Passé 19 ans sans convocation la carrière ne peut plus rien donner : la chasse **l'abandonne** (487 saisons jouées par badge, contre 4 002 en bouclant des carrières entières — 8× moins de clics). **~1 réussite / 150 carrières**, de l'ordre de 10 min en Turbo.
+
+#### 🎯 Triplé mythique — *championnat + Coupe des Champions + Coupe du Monde la même saison*
+
+La Coupe du Monde n'a lieu que les années ≡ 2 (mod 4), donc aux âges 16, 20, 24, 28, 32, 36 et 40. Le levier dominant est contre-intuitif :
+
+- **Ne pas raccrocher à 34 ans.** 94 % de la probabilité se joue à partir de 28 ans, dont 47 % aux seuls Mondiaux de 36 et 40 ans. La chasse **refuse la retraite jusqu'à 40 ans** puis raccroche (les saisons 41-42 ne contiennent aucun Mondial). Ce seul réglage vaut **×1,9**, plus que tous les autres réunis.
+- **Ici la nationalité doit être forte** : le poids CDM intervient *au carré* dans le tirage du Mondial. France, Brésil et Argentine (1,0) écrasent tout le reste — les Pays-Bas sont déjà à 0,45.
+- **Aucun abandon précoce.** Mesuré et écarté : toutes les règles testées (« pas en club d'élite à 24 ans », « OVR < 85 à 26 ans »…) dégradent l'efficacité. Les carrières mal parties finissent par rapporter, on les joue donc en entier.
+
+Profil : **France · Défenseur · Quartier populaire · Hygiène de pro · Agent ambitieux**. La chasse évite aussi les clubs d'élite portugais et néerlandais, dont la chance de Coupe des Champions est divisée par ~3, et privilégie le trait *Sang froid* (il pèse deux fois sur un titre mondial). **~1 réussite / 250 carrières** (validé par comptage direct : 100 succès sur 25 000 carrières), soit de l'ordre de **1 h 20 en Turbo** — lancez et laissez tourner. À titre de comparaison, le profil par défaut sans perk tourne à 1 / 1 087.
+
+> Le badge n'est décerné qu'au terme d'une carrière menée à la retraite, et jamais si elle s'arrête sur blessure : une fois le défi acquis, la carrière est jouée jusqu'au bout.
 
 ## Structure
 
