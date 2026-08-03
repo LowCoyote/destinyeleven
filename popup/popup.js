@@ -22,25 +22,39 @@
     },
   };
 
-  // Profils optimaux mesurés en simulant le moteur du jeu. `rate` = probabilité
-  // par carrière, utilisée pour afficher la progression cumulée de la chasse.
+  // Profils optimaux mesurés en simulant le moteur du jeu v10.3.1. `rate` =
+  // probabilité par carrière SOUS la politique de chasse (règle d'abandon
+  // comprise), utilisée pour afficher la progression cumulée.
   const HUNT_META = {
     early_cap: {
       label: "🐤 Chasser « Premier de cordée »",
       short: "Premier de cordée",
-      rate: 0.007,
-      // Nationalité de poids MOYEN : la chance d'être un prodige est multipliée
-      // par ce poids, alors que la remise sur les seuils de convocation augmente
-      // quand il baisse — l'optimum est au milieu, pas la France.
-      preset: { nationality: "co", position: "att", origin: "sportif", lifestyle: "pro", entourage: "shark" },
+      rate: 0.0265,
+      // v10.3.1 : les seuils à 18 ans sont tombés à 74 d'OVR / 36 de réputation,
+      // mais la convocation exige désormais un club en D1 ou Élite. Les grandes
+      // nations, qui en ont le plus, l'emportent donc largement — l'inverse de
+      // la v9.9, où il fallait une nation de poids moyen. `sportif` reste
+      // indispensable : sa réputation de départ (32) frôle la barre des 36.
+      preset: { nationality: "fr", position: "att", origin: "sportif", lifestyle: "pro", entourage: "shark" },
     },
     triple: {
       label: "🎯 Chasser « Triplé mythique »",
       short: "Triplé mythique",
-      rate: 0.004,
-      // Ici la nationalité doit être FORTE : le poids CDM intervient au carré
-      // dans le tirage du Mondial. France, Brésil et Argentine sont à égalité.
-      preset: { nationality: "fr", position: "def", origin: "quartier", lifestyle: "pro", entourage: "shark" },
+      rate: 0.0049,
+      // Le poids CDM n'est plus élevé au carré en v10.3.1, mais reste dominant.
+      // Attaquant devance nettement défenseur, contrairement à la v9.9.
+      preset: { nationality: "fr", position: "att", origin: "quartier", lifestyle: "pro", entourage: "shark" },
+    },
+    goat: {
+      label: "🐐 Chasser « Goat »",
+      short: "Goat",
+      rate: 0.00083,
+      // Il faut 4 Ballons d'Or ET une Coupe du Monde. Le Ballon d'Or exige un
+      // club d'élite européen (+2,2 pts contre +0,8 ailleurs) et un OVR ≥ 85 :
+      // la France cumule le poids maximal (1,0), quatre clubs d'élite et le
+      // continent qui paie. L'Argentine, malgré un poids CDM de 1,0, n'a aucun
+      // club d'élite. Attaquant et milieu sont à égalité ; défenseur est éliminé.
+      preset: { nationality: "fr", position: "att", origin: "quartier", lifestyle: "pro", entourage: "shark" },
     },
   };
   const HUNT_PERKS = [["scout", "Déjà repéré"], ["gifted", "Don précoce"]];
@@ -98,10 +112,10 @@
   const apGoalOvr = document.getElementById("ap-goal-ovr");
   const speedRow = document.getElementById("ap-speed");
   const statusEl = document.getElementById("ap-status");
-  const huntBtns = {
-    early_cap: document.getElementById("ap-hunt-early_cap"),
-    triple: document.getElementById("ap-hunt-triple"),
-  };
+  // Une entrée par cible de HUNT_META : le markup porte l'id `ap-hunt-<cible>`.
+  const huntBtns = Object.fromEntries(
+    Object.keys(HUNT_META).map((t) => [t, document.getElementById("ap-hunt-" + t)])
+  );
   const huntWarn = document.getElementById("ap-hunt-warn");
   const huntStatusEl = document.getElementById("ap-hunt-status");
   const prefSelects = {

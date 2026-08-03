@@ -19,36 +19,86 @@
   const AP_MIRROR = "d11_autopilot_settings";
   const GOAL_MIRROR = "d11_autopilot_goal";
   const HUNT_MIRROR = "d11_hunt_state";
-  const PROGRESS_KEY = "destinDeChampion_progress"; // JSON clair, écrit par le jeu
+  const PROGRESS_KEY = "destinDeChampion_progress"; // chiffré depuis la v10.3.1, même codec que la save
   const LEVEL_RANK = { regional: 0, d2: 1, d1: 2, elite: 3 };
 
   /* ----- chasse aux défis -------------------------------------------------
    * Chaque cible décrit un badge et la façon dont l'autopilote doit dévier de
    * sa politique « maximiser la carrière » pour l'obtenir. Tous les chiffres
-   * ci-dessous sont mesurés en simulant le vrai moteur du jeu (v9.9).
+   * ci-dessous sont mesurés en simulant le vrai moteur du jeu (v10.3.1).
    *
-   * « Premier de cordée » (early_cap) : le flag n'est posé qu'à un seul endroit,
-   * dans Engine.advanceYear, si la convocation en A tombe à 17 ou 18 ans — il
-   * faut y être à OVR ~78-81 ET réputation ~53-58. Deux conséquences :
-   *   1. le fx `natCall` (événement « le sélectionneur appelle », dès OVR 66 /
-   *      rép. 35) rend `natTeam.active` vrai SANS poser le flag, et le contrôle
-   *      qui le pose exige `!natTeam.active` → accepter tue le défi pour de bon ;
-   *   2. passé 19 ans sans le flag, la carrière ne peut plus rien donner.
-   * D'où : refus de natCall puis abandon dès 19 ans. 487 saisons jouées par
-   * badge, contre 4 002 en bouclant des carrières entières (×8,2 moins de clics).
+   * « Premier de cordée » (early_cap) : le flag est posé quand la sélection A
+   * s'active à 18 ans ou moins. ATTENTION, la v10.3.1 a inversé la stratégie :
+   * le fx `natCall` (« le sélectionneur appelle ») pose désormais LUI-MÊME le
+   * flag (engine.js), alors qu'en v9.9 il rendait `natTeam.active` vrai sans le
+   * poser et condamnait donc le défi. Il faut maintenant SAISIR la convocation,
+   * pas la refuser. Seuils tombés à OVR 74 / rép. 36 à 18 ans, mais une
+   * condition est apparue : club en D1 ou Élite. Passé 19 ans, plus rien à
+   * espérer → abandon. ~1 réussite / 38 carrières.
    *
    * « Triplé mythique » (triple) : championnat + Coupe des Champions + Coupe du
    * Monde la MÊME saison. La CDM n'a lieu que les années ≡ 2 (mod 4), donc aux
-   * âges 16, 20, 24, 28, 32, 36, 40 — et 94 % de la probabilité se joue à partir
-   * de 28 ans, dont 47 % aux Mondiaux de 36 et 40 ans. Le levier dominant est
-   * donc de NE PAS raccrocher à 34 ans : jouer jusqu'à 40 vaut ×1,9. Ici aucune
-   * règle d'abandon précoce n'aide (mesuré) — les carrières mal parties finissent
-   * par rapporter, on les joue donc jusqu'au bout. ~1 réussite / 265 carrières. */
+   * âges 20, 24, 28, 32, 36 et 40 (17 ans minimum pour y participer). Le levier
+   * dominant reste de NE PAS raccrocher à 34 ans : jouer jusqu'à 40 donne 0,49 %
+   * contre 0,35 % en s'arrêtant à 36. Aucune règle d'abandon précoce n'aide
+   * (re-mesuré) — les carrières mal parties finissent par rapporter.
+   * ~1 réussite / 204 carrières. */
+  /* « GOAT » : `Engine.goatRating(c) > 0`, c'est-à-dire 4 Ballons d'Or + 1 Coupe
+   * du Monde (note 98) ou 5 + 2 (note 99). C'est le seul moyen de dépasser 97 à
+   * la fiche finale, dont la branche ordinaire est plafonnée.
+   * Le goulot est le Ballon d'Or, gardé par trois portes dures — club elite/d1
+   * NON exotique, OVR ≥ 85, réputation ≥ 73 — puis freiné par `ballonMomentum` :
+   * ×1,2 pour les 2ᵉ et 3ᵉ, mais ×0,2 à partir du 4ᵉ. Et `ageFactor` l'éteint
+   * après 34 ans (×0,35 puis ×0,15), alors que la Coupe du Monde, elle, n'en
+   * dépend pas — d'où un `playUntil` bien plus court que celui du triplé.
+   * Valeurs mesurées par Monte Carlo sur le moteur v10.3.1 (tools/simx.mjs). */
+  const GOAT_PLAY_UNTIL = 36;
+
+  /* Règle d'abandon, mesurée sur 150 000 carrières : GOAT est en pratique un
+   * badge de PRODIGE. `flags.prodigy` force `potCap` à 90-97, et la probabilité
+   * de succès s'effondre en dessous — 0,31 % à 1,3 % pour un potCap ≥ 90, contre
+   * 0,03 % en dessous. 76 % des réussites viennent des 4,5 % de carrières
+   * prodiges. Abandonner tout le reste divise par 8,4 le nombre de saisons à
+   * jouer par badge (18 640 → 2 218), et le verdict tombe dès la création de la
+   * carrière : une tentative ratée ne coûte pas une seule saison.
+   * Testé et battu : les seuils sur `potCap` (meilleur : 2 887) et les contrôles
+   * de pic d'OVR à 22/24/26 ans, seuls ou combinés (meilleur : 2 717). */
+  function goatAbandon(c) {
+    if (c.flags && c.flags.prodigy) return null;
+    return "carrière sans don précoce";
+  }
+
   const HUNT_TARGETS = {
-    early_cap: { badge: "early_cap", deadlineAge: 19, blocksNatCall: true, playUntil: 0 },
+    early_cap: {
+      badge: "early_cap",
+      playUntil: 0,
+      seekNatCall: true, // v10.3.1 : la convocation POSE le flag, il faut la saisir
+      detect: (c) => !!(c.flags && c.flags.early_cap),
+      abandon: (c) => (c.age >= 19 ? c.age + " ans sans convocation" : null),
+    },
     // playUntil : âge jusqu'auquel refuser la retraite (dernier Mondial à 40 ans),
     // puis raccrocher — les saisons 41-42 ne contiennent aucune CDM.
-    triple: { badge: "triple", deadlineAge: 0, blocksNatCall: false, playUntil: 40 },
+    triple: {
+      badge: "triple",
+      playUntil: 40,
+      wcFocus: true,
+      stopAfterFlag: true, // le triplé acquis, aucune saison de plus à jouer
+      detect: (c) => tripleDone(c),
+      abandon: () => null,
+    },
+    goat: {
+      badge: "goat",
+      playUntil: GOAT_PLAY_UNTIL,
+      wcFocus: true,
+      ballonFocus: true,
+      stopAfterFlag: true,
+      // Le badge suit `Engine.goatRating`, pas un flag de carrière.
+      detect: (c) => {
+        const E = Engine();
+        return !!(E && typeof E.goatRating === "function" && E.goatRating(c) > 0);
+      },
+      abandon: goatAbandon,
+    },
   };
   // Plancher entre deux abandons (un abandon = un rechargement de page). Un
   // emballement est déjà structurellement impossible — après le reload la
@@ -56,9 +106,10 @@
   // ceci ne couvre que le cas pathologique d'une sauvegarde qui ne s'effacerait pas.
   const HUNT_ABANDON_FLOOR = 1500;
   // Coupe des Champions : le pays du club multiplie la chance de la gagner.
-  // 1 partout, sauf ces deux-là — un club d'élite portugais ou néerlandais
-  // divise par ~3 la seule composante déjà la plus rare du triplé.
-  const CONT_MULT = { pt: 0.3, nl: 0.35 };
+  // 1 partout sauf ces trois-là (`COUNTRIES[].contMult`, v10.3.1) — un club
+  // d'élite portugais ou néerlandais divise par ~3 la composante la plus rare
+  // du triplé, un club japonais la multiplie par 1,6.
+  const CONT_MULT = { pt: 0.3, nl: 0.35, jp: 1.6 };
   const isWcYear = (year) => Number(year) % 4 === 2;
 
   const TURBO_CAP = 10; // plafond appliqué aux temporisations du jeu
@@ -85,6 +136,23 @@
     cup: 2,
     goldenBoot: 5,
   };
+
+  // Poids des effets « sélection » apparus en v10.3.1. Voir `careerFxScore`
+  // pour leur justification mécanique ; valeurs calibrées par Monte Carlo.
+  const NAT_BONUS = {
+    selector: 0.3,    // par point (0-100)
+    standing: 0.18,   // par point (0-100)
+    natRole: 14,      // par cran de rôle (sub → rotation → starter → leader)
+    tourMinutes: 20,  // par unité de bonus de temps de jeu (clampé ±0,6)
+    natNumber: 2,
+  };
+
+  // Moment clé décisif : bonus appliqué au succès. La finale de Coupe du Monde
+  // ne se compare à rien d'autre — réussir y vaut `standing +8`, `selector +6`,
+  // un but ou une passe, et surtout +25 points d'impact sur les cotes de la
+  // finale (−15 en cas d'échec). Le bonus est volontairement grand pour que la
+  // PROBABILITÉ de réussite l'emporte sur le trait ou la réputation gagnés.
+  const KM_BONUS = { wc_final: 70, cup_final: 20, promo_playoff: 16, default: 12 };
 
   const AP_DEFAULTS = {
     enabled: false,
@@ -243,7 +311,11 @@
     let val = null;
     try {
       const blob = decodeSave(raw);
-      if (blob && blob.v === 1 && blob.g) val = blob.g;
+      // Le jeu versionne son enveloppe (v1 en 9.9, v6 en 10.3.1) et migre en
+      // interne les anciennes avant de réécrire à la version courante. On accepte
+      // donc toute enveloppe versionnée : tester une valeur exacte revient à se
+      // recasser à chaque mise à jour du jeu — c'est ce qui est arrivé en v10.
+      if (blob && blob.v >= 1 && blob.g) val = blob.g;
     } catch (_) {}
     careerMemo = { raw, val };
     return val;
@@ -276,10 +348,13 @@
     if (fx.award) score += 3;
     // En chasse, une convocation « ordinaire » condamne le défi : le flag
     // early_cap ne se pose que via Engine.advanceYear, qui exige !natTeam.active.
-    if (fx.natCall) score += HUNT.blockNatCall ? -400 : 10;
-    // En chasse du triplé, la sélection est la porte d'entrée de la Coupe du
-    // Monde : y renoncer ferme définitivement le défi.
-    if (fx.natRetire) score -= HUNT.playUntil ? 200 : 6;
+    // « Premier de cordée » : depuis la v10.3.1 la convocation ordinaire pose
+    // elle-même `flags.early_cap` si elle tombe à 18 ans ou moins. C'est donc
+    // exactement ce qu'il faut saisir, alors qu'en v9.9 il fallait la refuser.
+    if (fx.natCall) score += HUNT.seekNatCall ? 400 : 10;
+    // La sélection est la porte d'entrée de la Coupe du Monde : y renoncer ferme
+    // définitivement tout défi qui passe par un titre mondial.
+    if (fx.natRetire) score -= WC.wcFocus ? 200 : 6;
     if (fx.retire) score -= 40;
     if (fx.end) score -= 1000;
     if (fx.inj) score -= 2.5 * fx.inj;
@@ -290,12 +365,34 @@
       score += TRAIT_BONUS[fx.trait] != null ? TRAIT_BONUS[fx.trait] : 6;
       // `clutch` pèse deux fois sur un titre mondial : +0,15 sur le poids
       // « champion » du tirage de la CDM et +0,08 sur la finale au penalty.
-      if (fx.trait === "clutch" && HUNT.playUntil) score += 20;
+      if (fx.trait === "clutch" && WC.wcFocus) score += 20;
     }
     if (fx.flag) score += 4;
-    // `wc_fresh` (« se préserver pour le Mondial ») : +0,1 sur le facteur CDM,
-    // mais consommé dès le Mondial suivant — ne vaut rien hors année de CDM.
-    if (fx.flag === "wc_fresh" && HUNT.playUntil && HUNT.wcYear) score += 20;
+
+    /* --- économie de la sélection (v10.3.1) ------------------------------
+     * `tourContribution` pondère l'apport du joueur dans un tour de tournoi :
+     *   impact = (35·role.impact + 25·output + 20·selector + 10·standing
+     *             + 10·(form+moral)/2) / 100
+     * d'où le rapport selector:standing = 2:1, et la domination de `natRole`
+     * (un cran vaut 15 à 20 points d'impact). `selector` et `standing` comptent
+     * en plus DEUX fois : ils pilotent aussi la progression de rôle d'une saison
+     * sur l'autre (`assignNatRole` : + (selector-55)/8). Hors sélection ils ne
+     * valent qu'une option future, d'où la décote.
+     * Poids calibrés par Monte Carlo sur le vrai moteur (voir tools/simx.mjs). */
+    const natScale = WC.natActive ? 1 : 0.25;
+    if (fx.selector) score += NAT_BONUS.selector * fx.selector * natScale;
+    if (fx.standing) score += NAT_BONUS.standing * fx.standing * natScale;
+    if (fx.natRole) score += NAT_BONUS.natRole * fx.natRole * natScale;
+    // `tourMinutes` : bonus de temps de jeu du tournoi en cours, clampé ±0,6 par
+    // le moteur. Plus de minutes = plus de buts/passes = `output`, et l'accès aux
+    // distinctions de tournoi (`wc_golden_ball` exige au moins 3 matchs joués).
+    if (fx.tourMinutes) score += NAT_BONUS.tourMinutes * fx.tourMinutes * natScale;
+    // Numéro « prime » : quasi cosmétique, un peu de réputation.
+    if (fx.natNumber) score += NAT_BONUS.natNumber;
+
+    // `wc_fresh` (« se préserver pour le Mondial ») : ne vaut rien hors année de
+    // Coupe du Monde, puisqu'il est consommé au Mondial suivant.
+    if (fx.flag === "wc_fresh") score += WC.wcYear ? 20 : -4;
     if (fx.clearFlag) score += 1;
     if (fx.archetype) score += 8;
     if (fx.salaryMult && fx.salaryMult > 1) score += 2 * (fx.salaryMult - 1);
@@ -380,9 +477,39 @@
     return normalizeText(clone.textContent);
   }
 
-  function findEventByButtons(buttons) {
+  /* Sources de choix indexées par `data-opt`. Deux familles, et un piège :
+   *  - EVENTS : `data-opt` est l'index dans le tableau d'options D'ORIGINE ;
+   *  - NAT_DILEMMAS (dilemmes de sélection, v10.3.1) : le jeu n'affiche que les
+   *    options éligibles et `data-opt` indexe ce tableau FILTRÉ
+   *    (game.js : `options.filter(optionEligible)`, avec repli sur la liste
+   *    complète si le filtre ne laisse rien).
+   * Confondre les deux ferait cliquer la mauvaise option. */
+  function choiceSources(career) {
+    const out = [];
     const events = typeof EVENTS !== "undefined" ? EVENTS : null;
-    if (!events || !events.length) return null;
+    if (Array.isArray(events)) {
+      for (const ev of events) if (ev && ev.options && ev.options.length) out.push({ def: ev, options: ev.options });
+    }
+    const dilemmas = typeof NAT_DILEMMAS !== "undefined" ? NAT_DILEMMAS : null;
+    if (Array.isArray(dilemmas)) {
+      const E = Engine();
+      const canFilter = career && E && typeof E.optionEligible === "function";
+      for (const d of dilemmas) {
+        if (!d || !d.options || !d.options.length) continue;
+        let shown = d.options;
+        if (canFilter) {
+          const ok = d.options.filter((o) => E.optionEligible(career, o));
+          if (ok.length) shown = ok;
+        }
+        out.push({ def: d, options: shown, dilemma: true });
+      }
+    }
+    return out;
+  }
+
+  function findEventByButtons(buttons, career) {
+    const sources = choiceSources(career);
+    if (!sources.length) return null;
 
     const labels = buttons.map(buttonLabel).filter(Boolean);
     if (!labels.length) return null;
@@ -390,8 +517,8 @@
     let best = null;
     let bestScore = 0;
 
-    for (const ev of events) {
-      const opts = ev.options || [];
+    for (const src of sources) {
+      const opts = src.options || [];
       if (!opts.length) continue;
       const optLabels = opts.map((o) => normalizeText(o.label));
       let hits = 0;
@@ -401,19 +528,19 @@
       const score = hits / Math.max(labels.length, optLabels.length);
       if (hits >= Math.min(2, labels.length) && score > bestScore) {
         bestScore = score;
-        best = ev;
+        best = src;
       } else if (hits === labels.length && hits > 0 && score >= bestScore) {
         bestScore = score;
-        best = ev;
+        best = src;
       }
     }
 
     // single-option / weak match fallback: require all visible labels present
     if (!best) {
-      for (const ev of events) {
-        const optLabels = (ev.options || []).map((o) => normalizeText(o.label));
+      for (const src of sources) {
+        const optLabels = src.options.map((o) => normalizeText(o.label));
         if (labels.every((l) => optLabels.some((ol) => ol === l))) {
-          best = ev;
+          best = src;
           break;
         }
       }
@@ -421,35 +548,38 @@
     return best;
   }
 
+  // Renvoie `{ key, options }` : `key` est la clé de premier niveau de
+  // KEY_MOMENTS (`wc_final`, `cup_final`, `derby`, …), indispensable pour savoir
+  // ce qu'un succès vaut réellement — une finale de Mondial n'est pas un derby.
   function findKeyMomentOptions(buttons) {
     const KM = typeof KEY_MOMENTS !== "undefined" ? KEY_MOMENTS : null;
     if (!KM) return null;
     const labels = buttons.map(buttonLabel);
     const ids = buttons.map((b) => b.dataset.km).filter(Boolean);
 
-    function walk(node, out) {
+    function walk(node, key, out) {
       if (!node) return;
       if (Array.isArray(node)) {
-        node.forEach((n) => walk(n, out));
+        node.forEach((n) => walk(n, key, out));
         return;
       }
-      if (node.options) out.push(node);
+      if (node.options) out.push({ key, options: node.options });
       for (const k of Object.keys(node)) {
         if (k === "options") continue;
         const v = node[k];
-        if (v && typeof v === "object") walk(v, out);
+        if (v && typeof v === "object") walk(v, key, out);
       }
     }
 
     const moments = [];
-    walk(KM, moments);
+    for (const k of Object.keys(KM)) walk(KM[k], k, moments);
 
     for (const m of moments) {
       const opts = m.options || [];
-      if (ids.length && ids.every((id) => opts.some((o) => o.id === id))) return opts;
+      if (ids.length && ids.every((id) => opts.some((o) => o.id === id))) return m;
       const optLabels = opts.map((o) => normalizeText(o.label));
       if (labels.length && labels.every((l) => optLabels.some((ol) => ol === l || ol.includes(l)))) {
-        return opts;
+        return m;
       }
     }
     return null;
@@ -473,12 +603,20 @@
     return Math.max(0.15, Math.min(0.92, p));
   }
 
-  function scoreKeyMomentOption(opt, career) {
+  function scoreKeyMomentOption(opt, career, momentKey) {
     const p = estimateKeyMomentSuccess(opt, career);
-    // Decisive moments (CDM, coupe…) : succès très valorisé pour le score de carrière
+    // Ce que vaut un succès dépend entièrement du moment : la finale de Coupe du
+    // Monde pèse sur le titre lui-même, un derby ne pèse que sur la réputation.
+    const decisive = KM_BONUS[momentKey] != null ? KM_BONUS[momentKey] : KM_BONUS.default;
+    // Et plus le moment est décisif, moins ses gains ANNEXES (réputation, trait)
+    // doivent peser : sur une finale de Mondial, ce qui est en jeu c'est l'issue,
+    // pas le trait qu'on empoche au passage. Sans cette décote, un « geste
+    // légendaire » à 46 % l'emportait sur le geste sûr à 50 % parce qu'il
+    // rapportait `clutch`. Vaut 1 sur un moment ordinaire, 0,17 sur une finale.
+    const sideWeight = KM_BONUS.default / decisive;
     const winScore =
-      careerFxScore({ rep: opt.repWin || 2, trait: opt.traitWin }) + 12;
-    const failScore = careerFxScore({ rep: opt.repFail || -2 });
+      sideWeight * careerFxScore({ rep: opt.repWin || 2, trait: opt.traitWin }) + decisive;
+    const failScore = sideWeight * careerFxScore({ rep: opt.repFail || -2 });
     const ev = p * winScore + (1 - p) * failScore;
     return {
       ev,
@@ -491,19 +629,51 @@
 
   /* ---------------- mercato / loan / retire ---------------- */
 
+  // Le jeu traduit ses libellés en place (locale `en` depuis la v10.3.1) : on
+  // lit d'abord `LEVELS` vivant, dont les `short`/`name` sont dans la langue
+  // affichée, et on ne retombe sur les littéraux français qu'à défaut.
   function parseLevelText(t) {
     t = normalizeText(t);
+    if (!t) return null;
+
+    const levels = typeof LEVELS !== "undefined" ? LEVELS : null;
+    if (levels) {
+      // Du plus spécifique au moins spécifique : « D1 · Élite » contient « D1 ».
+      let best = null;
+      for (const id of ["elite", "d1", "d2", "regional"]) {
+        const def = levels[id];
+        if (!def) continue;
+        for (const label of [def.name, def.short]) {
+          const n = normalizeText(label);
+          if (!n || !t.includes(n)) continue;
+          if (!best || n.length > best.len) best = { id, len: n.length };
+        }
+      }
+      if (best) return best.id;
+    }
+
     if (t.includes("élite") || t.includes("elite")) return "elite";
     if (t.includes("d1") || t.includes("première")) return "d1";
     if (t.includes("d2") || t.includes("deuxième")) return "d2";
     if (t.includes("rég") || t.includes("reg")) return "regional";
-    if (t.includes("exotique") || t.includes("💰")) return "elite"; // exotic = high money, treat as elite-ish
     return null;
+  }
+
+  // Les clubs « exotiques » (Arabie saoudite, États-Unis) paient très bien mais
+  // sont exclus du Ballon d'Or par le moteur : ils ne sont donc PAS un niveau,
+  // ils se cumulent avec lui. `LEVELS` ne les décrit pas — repli sur le pictogramme.
+  function isExoticHint(text) {
+    const t = normalizeText(text);
+    return t.includes("💰") || t.includes("exotique") || t.includes("exotic");
   }
 
   function parseLevelFromHint(btn) {
     const hint = btn.querySelector(".opt-hint");
-    return parseLevelText(hint ? hint.textContent : "");
+    const text = hint ? hint.textContent : "";
+    const level = parseLevelText(text);
+    // Une offre exotique sans niveau lisible reste un club huppé : on la traite
+    // comme `elite` faute de mieux, mais l'appelant voit le drapeau `exotic`.
+    return { level: level || (isExoticHint(text) ? "elite" : null), exotic: isExoticHint(text) };
   }
 
   // Le bouton d'offre contient le nom du club en clair : on le retrouve dans la
@@ -522,42 +692,16 @@
     return best ? best.countryId : null;
   }
 
+  // Note : `#btn-continue-career` / `#btn-retire-now` ont disparu en v10.3.1.
+  // La retraite se pilote désormais depuis le bandeau — voir `retirePolicy`.
   function scoreMercatoButton(btn, career) {
-    // En chasse du triplé, l'âge de retraite est LE levier : 94 % de la
-    // probabilité se joue à partir de 28 ans et 47 % aux Mondiaux de 36 et
-    // 40 ans. Jouer jusqu'à 40 au lieu de raccrocher à 34 vaut ×1,9. Passé le
-    // dernier Mondial, on raccroche : les saisons 41-42 ne rapportent rien.
-    if (HUNT.playUntil && career && typeof career.age === "number") {
-      if (btn.id === "btn-continue-career") {
-        const ev = career.age < HUNT.playUntil ? 200 : -50;
-        return { ev, worst: ev, endP: 0, tone: ev > 0 ? "great" : "bad" };
-      }
-      if (btn.id === "btn-retire-now") {
-        const ev = career.age >= HUNT.playUntil ? 60 : -200;
-        return { ev, worst: ev, endP: 0, tone: ev > 0 ? "good" : "bad" };
-      }
-    }
-    if (btn.id === "btn-continue-career") {
-      const age = career ? career.age : 32;
-      const ovr = career && Engine() ? Engine().ovr(career) : 70;
-      const peak = career ? career.peakOvr || ovr : ovr;
-      // Continue while still young or still near peak
-      const ev = age <= 34 || ovr >= peak - 3 ? 25 - Math.max(0, age - 30) : -5;
-      return { ev, worst: ev, endP: 0, tone: ev > 0 ? "good" : "bad" };
-    }
-    if (btn.id === "btn-retire-now") {
-      const age = career ? career.age : 35;
-      const ev = age >= 36 ? 8 : age >= 34 ? 0 : -20;
-      return { ev, worst: ev, endP: 0, tone: ev >= 0 ? "neutral" : "bad" };
-    }
-
     if (btn.dataset.stay === "1") {
       const curLvl = career && career.club ? LEVEL_RANK[career.club.level] || 0 : 1;
       // Staying is fine if already elite / solid
       return { ev: 4 + curLvl * 2, worst: 0, endP: 0, tone: "neutral" };
     }
 
-    const lvl = parseLevelFromHint(btn);
+    const { level: lvl, exotic } = parseLevelFromHint(btn);
     const rank = lvl != null ? LEVEL_RANK[lvl] : 1;
     const curRank =
       career && career.club ? LEVEL_RANK[career.club.level] || 0 : 0;
@@ -576,16 +720,22 @@
       ev += age <= 21 ? 8 : age <= 23 ? 4 : -2;
       if (rank >= curRank) ev += 3;
     }
-    // Exotic money bump already in hint
-    if (normalizeText((btn.querySelector(".opt-hint") || {}).textContent || "").includes("exotique")) {
-      ev += 2; // money, but visibility mixed
+    // Club exotique (Arabie saoudite, États-Unis) : très bien payé, mais le
+    // moteur en exclut le Ballon d'Or (`rollBallon` refuse `country.exotic`) et
+    // la visibilité média y est divisée par deux. L'argent ne compense pas quand
+    // la carrière vise les distinctions individuelles.
+    if (exotic) {
+      ev += WC.ballonFocus ? -30 : 2;
     }
-    // Chasse au triplé : à niveau égal, fuir le Portugal et les Pays-Bas, dont
-    // les clubs d'élite voient leur chance de Coupe des Champions divisée par ~3.
-    if (HUNT.playUntil) {
+    // Quand la Coupe des Champions compte (triplé), le pays du club pèse : à
+    // niveau égal, fuir le Portugal et les Pays-Bas, préférer le Japon.
+    if (WC.wcFocus) {
       const mult = CONT_MULT[clubCountryFromButton(btn)];
       if (mult != null) ev -= 14 * (1 - mult);
     }
+    // Le Ballon d'Or est refusé hors club `elite`/`d1` : viser une carrière de
+    // distinctions individuelles interdit de descendre, quel que soit le salaire.
+    if (WC.ballonFocus && rank < LEVEL_RANK.d1) ev -= 40;
 
     return {
       ev,
@@ -658,21 +808,21 @@
 
     const isEvent = buttons.some((b) => b.dataset.opt != null && b.dataset.opt !== "");
     const isKm = buttons.some((b) => b.dataset.km);
-    const isOffer =
-      buttons.some((b) => b.dataset.offer != null || b.dataset.stay === "1") ||
-      buttons.some((b) => b.id === "btn-continue-career" || b.id === "btn-retire-now");
+    const isOffer = buttons.some((b) => b.dataset.offer != null || b.dataset.stay === "1");
 
     if (isEvent && Engine() && typeof EVENTS !== "undefined") {
-      const ev = findEventByButtons(buttons);
-      if (ev) {
+      const match = findEventByButtons(buttons, career);
+      if (match) {
         for (const btn of buttons) {
           const idx = Number(btn.dataset.opt);
-          const opt = ev.options[idx];
+          const opt = match.options[idx];
           if (!opt) {
             scored.push({ btn, ev: -999, worst: -999, endP: 0, tone: "neutral" });
             continue;
           }
-          if (career && Engine().optionEligible && !Engine().optionEligible(career, opt)) {
+          // Les options d'un dilemme sont déjà filtrées par éligibilité en amont
+          // (c'est ce que `data-opt` indexe) : re-tester les écarterait toutes.
+          if (!match.dilemma && career && Engine().optionEligible && !Engine().optionEligible(career, opt)) {
             scored.push({ btn, ev: -999, worst: -999, endP: 0, tone: "bad" });
             continue;
           }
@@ -690,7 +840,10 @@
 
     if (!scored.length && isKm) {
       kind = "km";
-      const opts = findKeyMomentOptions(buttons);
+      const moment = findKeyMomentOptions(buttons);
+      const opts = moment ? moment.options : null;
+      // Sans correspondance, un tournoi en cours signe une finale de Mondial.
+      const momentKey = moment ? moment.key : WC.tourLive ? "wc_final" : null;
       for (const btn of buttons) {
         let opt = null;
         if (opts) {
@@ -705,10 +858,10 @@
             : hint.includes("légendaire") || hint.includes("folie")
               ? 0.4
               : 0.55;
-          const s = scoreKeyMomentOption({ base, label: buttonLabel(btn) }, career);
+          const s = scoreKeyMomentOption({ base, label: buttonLabel(btn) }, career, momentKey);
           scored.push({ btn, ...s });
         } else {
-          scored.push({ btn, ...scoreKeyMomentOption(opt, career) });
+          scored.push({ btn, ...scoreKeyMomentOption(opt, career, momentKey) });
         }
       }
     }
@@ -723,13 +876,13 @@
     // Fallback: if still nothing, try event match anyway
     if (!scored.length) {
       kind = "event";
-      const ev = findEventByButtons(buttons);
-      if (ev) {
+      const match = findEventByButtons(buttons, career);
+      if (match) {
         for (const btn of buttons) {
           const label = buttonLabel(btn);
           const opt =
-            (btn.dataset.opt != null && ev.options[Number(btn.dataset.opt)]) ||
-            ev.options.find((o) => normalizeText(o.label) === label);
+            (btn.dataset.opt != null && match.options[Number(btn.dataset.opt)]) ||
+            match.options.find((o) => normalizeText(o.label) === label);
           if (opt) scored.push({ btn, ...scoreOption(opt) });
           else scored.push({ btn, ...scoreMercatoButton(btn, career) });
         }
@@ -862,6 +1015,7 @@
     lastStatusPostAt: 0,
     goal: null, // { peak, age } — pic d'OVR de la carrière en cours
     orphan: false, // extension rechargée : plus de lien avec le popup
+    retireClickAt: 0, // horodatage du clic sur #btn-retire (arme la confirmation)
   };
 
   const HUNT = {
@@ -876,6 +1030,21 @@
     baseCareers: 0,   // `careersPlayed` du jeu au démarrage de la chasse
     lastAbandonAt: 0,
     lastPostAt: 0,
+  };
+
+  /* ----- volet international ------------------------------------------------
+   * Réécrit en v10.3.1 : la Coupe du Monde est un tournoi en 5 tours et la
+   * sélection a sa propre économie (`selector`, `standing`, `natRole`). Cet état
+   * est recalculé à chaque tick par `wcTick` et lu par le scoring. Il est
+   * volontairement SÉPARÉ de `HUNT.playUntil`, qui servait jusqu'ici de proxy
+   * implicite « je chasse le triplé » : une cible qui joue longtemps n'est pas
+   * forcément une cible qui vise un titre mondial. */
+  const WC = {
+    natActive: false,   // le joueur est dans le groupe A
+    tourLive: false,    // un tournoi est en cours (`natTeam.current`)
+    wcYear: false,      // année de Coupe du Monde (année ≡ 2 mod 4)
+    wcFocus: false,     // la chasse en cours vise un titre mondial
+    ballonFocus: false, // la chasse en cours vise le Ballon d'Or
   };
 
   const huntSpec = () => HUNT_TARGETS[AP.settings.huntTarget] || null;
@@ -1089,8 +1258,54 @@
 
   /* ----- target resolution (per screen policy) ----- */
 
+  /* La v10.3.1 a supprimé les boutons `#btn-continue-career` / `#btn-retire-now`
+   * de la carte de fin de saison : raccrocher passe désormais par `#btn-retire`,
+   * un bouton permanent du bandeau (hors `#game-card`, donc invisible pour
+   * `analyzeCard`), masqué tant que `flags.retireOpen` est faux — le jeu ne
+   * l'ouvre qu'à `BALANCE.retireUnlockAge` (34 ans). Sans ce pilotage, aucune
+   * carrière ne raccroche et toutes courent jusqu'à `ageMax` (42 ans). */
+  function retirePolicy(career) {
+    if (!career || typeof career.age !== "number") return null;
+    // Jamais au milieu d'un tournoi : ce serait abandonner une Coupe du Monde
+    // en cours, c'est-à-dire exactement ce qu'on cherche à gagner.
+    if (WC.tourLive) return "continue";
+    const age = career.age;
+    if (HUNT.playUntil) return age >= HUNT.playUntil ? "retire" : "continue";
+    const E = Engine();
+    const ovr = E && typeof E.ovr === "function" ? E.ovr(career) : 0;
+    const peak = career.peakOvr || ovr;
+    if (age >= 36) return "retire";
+    if (age >= 34 && ovr < peak - 3) return "retire";
+    return "continue";
+  }
+
+  // La confirmation de retraite est la SEULE modale que l'autopilote s'autorise.
+  // Trois verrous : l'autopilote pilote (pas un clic humain), c'est bien lui qui
+  // a cliqué `#btn-retire`, et la modale a suivi de moins de 4 s. Le marqueur est
+  // à usage unique — remis à zéro dès qu'il est consommé ou qu'un autre bouton
+  // est cliqué (`fireClick`). Sans ces verrous, on confirmerait des modales qui
+  // effacent la carrière.
+  const RETIRE_CONFIRM_WINDOW = 4000;
+
+  function retireConfirmArmed() {
+    if (!AP.settings.enabled || AP.orphan) return false;
+    if (!AP.retireClickAt) return false;
+    return Date.now() - AP.retireClickAt <= RETIRE_CONFIRM_WINDOW;
+  }
+
+  function retireButton() {
+    const b = document.getElementById("btn-retire");
+    if (!b || b.hidden || b.disabled) return null;
+    return getComputedStyle(b).display === "none" ? null : b;
+  }
+
   function resolveTarget(screenId) {
     if (screenId === "screen-game") {
+      // Avant la carte : la décision de raccrocher se prend dans le bandeau.
+      const rb = retireButton();
+      if (rb && retirePolicy(getCareer()) === "retire") {
+        return { el: rb, sig: "game␞retire", extraDelay: apDelay() };
+      }
       const a = getAnalysis();
       if (!a || !a.best || !a.best.btn) return null;
       return { el: a.best.btn, sig: "game␞" + a.sig, extraDelay: 0 };
@@ -1177,7 +1392,20 @@
     }
 
     if (modalOpen()) {
-      // Modale = décision humaine, toujours (toutes destructives). Pause dure.
+      // Modale = décision humaine, toujours. Unique exception : celle que
+      // l'autopilote vient lui-même d'ouvrir en cliquant `#btn-retire`, dans une
+      // fenêtre courte et à usage unique. Toute autre modale efface la carrière.
+      if (retireConfirmArmed()) {
+        const ok = document.getElementById("modal-confirm");
+        AP.retireClickAt = 0; // usage unique, quoi qu'il arrive
+        if (ok && !ok.disabled) {
+          clearPending();
+          clickWithTurbo(ok);
+          AP.lastClickAt = Date.now();
+          setStatus("running", "retraite confirmée");
+          return;
+        }
+      }
       clearPending();
       setStatus("waiting-user", "confirmation demandée");
       return;
@@ -1285,6 +1513,9 @@
     }
 
     AP.fireRetries = 0;
+    // Seul cas où l'autopilote s'autorisera ensuite à confirmer une modale :
+    // celle que CE clic va ouvrir. Voir `retireConfirmArmed`.
+    AP.retireClickAt = el.id === "btn-retire" ? now : 0;
     clickWithTurbo(el);
     AP.lastClickSig = expectSig;
     AP.lastClickAt = now;
@@ -1502,10 +1733,12 @@
     return HUNT.abandons + Math.max(0, played - HUNT.baseCareers);
   }
 
-  // Progression du jeu : JSON clair (pas la sauvegarde chiffrée).
+  // Progression du jeu. Depuis la v10.3.1 elle est chiffrée avec le MÊME codec
+  // que la sauvegarde ; `decodeSave` retombe sur `JSON.parse` brut quand le
+  // préfixe `v1.` est absent, donc l'ancien format en clair reste lisible.
   function gameProgress() {
     try {
-      const o = JSON.parse(localStorage.getItem(PROGRESS_KEY));
+      const o = decodeSave(localStorage.getItem(PROGRESS_KEY));
       if (o && typeof o === "object") return o;
     } catch (_) {}
     return null;
@@ -1546,6 +1779,41 @@
   // permet de quitter en cours de route : on retire la sauvegarde et on recharge.
   // Sans sauvegarde, #btn-resume disparaît et #btn-start n'ouvre AUCUNE modale
   // destructive — l'autopilote enchaîne seul sur une nouvelle carrière.
+  /* Le jeu réécrit sa sauvegarde à CHAQUE transition d'écran (13 appels à sa
+   * fonction de rendu, tous suivis d'un `setItem`), à partir de la carrière
+   * qu'il garde en mémoire. Or `location.reload()` est asynchrone : entre notre
+   * `removeItem` et le déchargement réel, un timer déjà armé peut se déclencher
+   * et RESSUSCITER la sauvegarde. En Turbo les temporisations du jeu tombent à
+   * 10 ms, donc il y a presque toujours un timer en vol — d'où des abandons qui
+   * rechargent la page pour rien : « Reprendre » réapparaît et l'autopilote
+   * repart sur la carrière qu'on venait de jeter.
+   * On mure donc la clé jusqu'au rechargement, plutôt que de courir après.
+   * Le filet de sécurité rétablit l'écriture si le rechargement n'a pas lieu :
+   * sans lui, un reload bloqué laisserait le jeu incapable de sauvegarder. */
+  const SAVE_SEAL_RELEASE = 8000;
+
+  function sealSaveKey() {
+    let proto;
+    try {
+      proto = Object.getPrototypeOf(localStorage);
+    } catch (_) {
+      return;
+    }
+    if (!proto || !proto.setItem || proto.__d11Sealed) return;
+    const native = proto.setItem;
+    proto.setItem = function (key, value) {
+      if (key === SAVE_KEY) return; // muré : la carrière abandonnée ne revient pas
+      return native.call(this, key, value);
+    };
+    proto.__d11Sealed = true;
+    setT(() => {
+      try {
+        proto.setItem = native;
+        delete proto.__d11Sealed;
+      } catch (_) {}
+    }, SAVE_SEAL_RELEASE);
+  }
+
   function huntAbandon(reason) {
     const now = Date.now();
     // Plancher dur : un abandon = un rechargement de page. Borne les reloads à
@@ -1554,6 +1822,8 @@
     HUNT.abandons++;
     HUNT.lastAbandonAt = now;
     saveHuntState();
+    // Murer AVANT de supprimer : sinon la course est déjà perdue.
+    sealSaveKey();
     try {
       localStorage.removeItem(SAVE_KEY);
     } catch (_) {}
@@ -1577,15 +1847,31 @@
   }
 
   function huntReset() {
-    HUNT.blockNatCall = false;
-    HUNT.wcYear = false;
+    HUNT.seekNatCall = false;
     HUNT.playUntil = 0;
     HUNT.flagged = false;
+    WC.wcFocus = false;
+    WC.ballonFocus = false;
+  }
+
+  // État du volet international, relu par le scoring. Indépendant de la chasse :
+  // `natActive` / `tourLive` / `wcYear` décrivent la carrière, pas l'objectif.
+  function wcTick(c, spec) {
+    const nat = (c && c.natTeam) || null;
+    WC.natActive = !!(nat && nat.active);
+    WC.tourLive = !!(nat && nat.current);
+    WC.wcYear = !!(c && isWcYear(c.year));
+    WC.wcFocus = !!(spec && spec.wcFocus);
+    WC.ballonFocus = !!(spec && spec.ballonFocus);
   }
 
   function huntTick() {
     const spec = huntSpec();
-    if (!spec) { huntReset(); return; }
+    if (!spec) {
+      huntReset();
+      wcTick(getCareer(), null); // le volet international vaut aussi hors chasse
+      return;
+    }
 
     // Terminal : le badge est dans la progression du jeu → il a bien été
     // décerné (les badges ne sont calculés qu'à la fin d'une carrière menée à
@@ -1610,48 +1896,43 @@
     if (!c) {
       // Écrans de création / accueil : pas de carrière à juger.
       HUNT.flagged = false;
-      HUNT.wcYear = false;
-      HUNT.blockNatCall = spec.blocksNatCall; // par défaut prudent dès la 1ʳᵉ carte
+      HUNT.seekNatCall = !!spec.seekNatCall;
+      wcTick(null, spec);
       postHuntProgress(false);
       return;
     }
 
-    HUNT.wcYear = isWcYear(c.year);
-    HUNT.flagged = spec.badge === "triple"
-      ? tripleDone(c)
-      : !!(c.flags && c.flags[spec.badge]);
+    wcTick(c, spec);
+    HUNT.flagged = !!spec.detect(c);
 
     const nat = c.natTeam || {};
-    // Ne bloquer natCall que si le défi concerné est encore jouable : une fois
-    // le flag acquis (ou la sélection A déjà active), il reprend sa valeur normale.
-    HUNT.blockNatCall = spec.blocksNatCall && !HUNT.flagged && !nat.active && !nat.retired;
+    // v10.3.1 : `fx.natCall` pose LUI-MÊME `flags.early_cap` quand la convocation
+    // tombe à 18 ans ou moins (engine.js). En v9.9 c'était l'inverse — accepter
+    // condamnait le défi — d'où l'ancien blocage, devenu un sabotage.
+    HUNT.seekNatCall =
+      !!spec.seekNatCall && !HUNT.flagged && !nat.active && !nat.retired && (c.age || 0) <= 18;
     postHuntProgress(false);
 
     // Objectif acquis : il reste à mener la carrière à la retraite, sinon le
     // badge n'est jamais calculé. L'autopilote normal s'en charge — rien à
     // forcer ici (la pastille passe à « CHASSE ★», le popup détaille l'état).
     if (HUNT.flagged) {
-      // Le triplé est dans la poche : plus une seule saison à jouer au-delà.
-      if (spec.badge === "triple") HUNT.playUntil = Math.min(HUNT.playUntil, c.age || 0);
+      // Objectif atteint : plus une seule saison à jouer au-delà, on raccroche
+      // dès que le jeu le permet pour que le badge soit calculé au plus vite.
+      if (spec.stopAfterFlag) HUNT.playUntil = Math.min(HUNT.playUntil, c.age || 0);
       return;
     }
 
-    // Abandon précoce : seulement pour les défis à fenêtre fermée (early_cap).
-    // Mesuré : pour le triplé, aucune règle d'abandon n'améliore l'efficacité —
-    // les carrières mal parties finissent par rapporter, on les joue en entier.
-    if (!spec.deadlineAge) return;
+    // Abandon précoce : chaque cible décide. Mesuré : pour le triplé aucune règle
+    // n'améliore l'efficacité (les carrières mal parties finissent par rapporter) ;
+    // pour early_cap et GOAT la fenêtre se ferme pour de bon.
+    if (typeof c.age !== "number" || c.careerEnded) return;
+    const reason = spec.abandon(c);
+    if (!reason) return;
 
     // L'abandon recharge la page : réservé à l'autopilote. En jeu manuel, la
     // chasse se contente d'ajuster les recommandations et d'afficher l'état.
-    if (
-      AP.settings.enabled &&
-      !AP.orphan &&
-      typeof c.age === "number" &&
-      c.age >= spec.deadlineAge &&
-      !c.careerEnded
-    ) {
-      huntAbandon(c.age + " ans sans convocation");
-    }
+    if (AP.settings.enabled && !AP.orphan) huntAbandon(reason);
   }
 
   /* ----- turbo : plafonnement des temporisations du jeu ----- */
@@ -1908,7 +2189,11 @@
     // {enabled:false}, donc rien de ce qui est touché ici ne persiste.
     try {
       if (localStorage.getItem("d11_debug") === "1") {
-        window.__d11 = { AP, AP_SPEEDS, getCareer, goalTick, apTick };
+        window.__d11 = {
+          AP, AP_SPEEDS, getCareer, goalTick, apTick,
+          gameProgress, decodeSave, careerFxScore, scoreOption, huntSpec, HUNT, WC,
+          HUNT_TARGETS, NAT_BONUS, KM_BONUS, findEventByButtons, retirePolicy, sealSaveKey,
+        };
       }
     } catch (_) {}
   }

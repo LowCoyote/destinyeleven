@@ -6,6 +6,10 @@
   const AP_ENABLED_KEY = "d11AutopilotEnabled";
   const FLAG = "d11_coach_enabled";
   const AP_MIRROR = "d11_autopilot_settings";
+  // Source unique pour les deux sanitisations ci-dessous (réglage entrant et
+  // progression remontée par la page). À garder synchronisée avec HUNT_TARGETS
+  // (inject.js) et HUNT_META (popup.js).
+  const HUNT_TARGET_IDS = ["early_cap", "triple", "goat"];
 
   const AP_DEFAULTS = {
     enabled: false,
@@ -39,9 +43,8 @@
       goalOvr: typeof s.goalOvr === "number" && Number.isFinite(s.goalOvr)
         ? Math.max(60, Math.min(99, Math.round(s.goalOvr)))
         : d.goalOvr,
-      // Garder cette liste synchronisée avec HUNT_TARGETS (inject.js).
       // Migration : la première version de la chasse n'avait qu'un booléen.
-      huntTarget: ["early_cap", "triple"].includes(s.huntTarget)
+      huntTarget: HUNT_TARGET_IDS.includes(s.huntTarget)
         ? s.huntTarget
         : (s.huntEarlyCap === true ? "early_cap" : ""),
       prefs: {
@@ -203,7 +206,7 @@
       safe(() =>
         chrome.storage.local.set({
           d11HuntProgress: {
-            target: ["early_cap", "triple"].includes(h.target) ? h.target : "",
+            target: HUNT_TARGET_IDS.includes(h.target) ? h.target : "",
             badge: h.badge === true,
             flagged: h.flagged === true,
             attempts: Math.max(0, Math.min(99999, Number(h.attempts) || 0)),
