@@ -9,7 +9,11 @@
   // Source unique pour les deux sanitisations ci-dessous (réglage entrant et
   // progression remontée par la page). À garder synchronisée avec HUNT_TARGETS
   // (inject.js) et HUNT_META (popup.js).
-  const HUNT_TARGET_IDS = ["early_cap", "triple", "goat"];
+  const HUNT_TARGET_IDS = [
+    "early_cap", "triple", "goat",
+    // v10.11.1
+    "def_scorer", "nat_scorer", "playmaker", "vieux_lion", "roi_mondial", "taulier",
+  ];
 
   const AP_DEFAULTS = {
     enabled: false,

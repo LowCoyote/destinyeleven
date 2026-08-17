@@ -190,6 +190,39 @@
       line-height: 1.35;
     }
     .hint strong { color: var(--gold); }
+    /* Perks à équiper pour le défi sélectionné */
+    .perks { margin-bottom: 8px; }
+    .perks[hidden] { display: none; }
+    .perks__title {
+      font-size: 0.7rem;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .perk {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      font-size: 0.72rem;
+      padding: 5px 9px;
+      margin-bottom: 3px;
+      background: #fff;
+      border: 1px solid rgba(20, 45, 30, 0.13);
+      border-radius: 9px;
+    }
+    .perk__name { font-weight: 600; flex: 1; }
+    .perk__why {
+      display: block;
+      font-weight: 400;
+      font-size: 0.66rem;
+      color: var(--muted);
+    }
+    .perk__cost { color: var(--muted); flex-shrink: 0; }
+    .perk__state { font-weight: 700; flex-shrink: 0; }
+    .perk.is-ok { border-color: rgba(8, 123, 75, 0.35); }
+    .perk.is-ok .perk__state { color: var(--green); }
+    .perk.is-equip .perk__state { color: var(--gold); }
+    .perk.is-buy .perk__state { color: var(--red); }
   </style>
 </head>
 <body>
@@ -245,15 +278,16 @@
   <div class="status" id="ap-status">statut : —</div>
 
   <div class="section-title">Chasse au défi</div>
-  <button type="button" class="cta" id="ap-hunt-early_cap" data-target="early_cap">🐤 Chasser « Premier de cordée »</button>
-  <button type="button" class="cta" id="ap-hunt-triple" data-target="triple">🎯 Chasser « Triplé mythique »</button>
-  <button type="button" class="cta" id="ap-hunt-goat" data-target="goat">🐐 Chasser « Goat »</button>
+  <div class="pref-row">
+    <label for="ap-hunt-select">Défi visé</label>
+    <select id="ap-hunt-select"></select>
+  </div>
+  <div class="perks" id="ap-hunt-perks" hidden></div>
+  <button type="button" class="cta" id="ap-hunt-go">▶ Lancer la chasse</button>
   <div class="warn" id="ap-hunt-warn" hidden></div>
   <div class="status" id="ap-hunt-status">chasse : inactive</div>
-  <p class="hint">Chaque chasse applique un profil de carrière optimal, passe en Turbo avec relance auto, dévie les recommandations vers le défi visé, et <strong>s'arrête toute seule dès qu'il est débloqué</strong>. Toutes exigent les perks <strong>Déjà repéré</strong> (200 🪙) et <strong>Don précoce</strong> (400 🪙) équipés — le popup prévient s'ils manquent.</p>
-  <p class="hint"><strong>🐤 Premier de cordée</strong> — être convoqué en sélection A avant 19 ans. Profil <em>France · Attaquant · Fils de sportif pro</em>. Depuis la v10.3.1 la convocation « ordinaire » <strong>donne</strong> le défi au lieu de le condamner : la chasse l'accepte désormais, et elle exige un club en D1 ou Élite, d'où le choix d'une grande nation. <strong>Abandonne la carrière dès 19 ans</strong> sans convocation. ~1 réussite / <strong>38 carrières</strong>, quelques minutes en Turbo.</p>
-  <p class="hint"><strong>🎯 Triplé mythique</strong> — championnat + Coupe des Champions + Coupe du Monde la même saison. Profil <em>France · Attaquant · Quartier populaire</em>. La Coupe du Monde n'a lieu qu'une année sur quatre (à 20, 24, 28, 32, 36 et 40 ans) : la chasse <strong>refuse la retraite jusqu'à 40 ans</strong> puis raccroche, les saisons 41-42 ne contenant aucun Mondial. Pas d'abandon précoce — mesuré inutile. ~1 réussite / <strong>204 carrières</strong>, de l'ordre de <strong>1 h en Turbo</strong>.</p>
-  <p class="hint"><strong>🐐 Goat</strong> — <strong>4 Ballons d'Or et une Coupe du Monde</strong>, la seule façon de dépasser 97 à la fiche finale (98, ou 99 avec 5 et 2). Profil <em>France · Attaquant · Quartier populaire</em>, retraite à 36 ans (le Ballon d'Or s'éteint après 34, pas le Mondial). Mesuré sur 150 000 carrières : les <strong>prodiges</strong> fournissent 76 % des réussites, donc la chasse <strong>abandonne aussitôt toute carrière sans don précoce</strong> — 8× moins de saisons à jouer par badge, et une tentative ratée ne coûte rien. ~1 réussite / <strong>1 200 carrières</strong>, mais l'essentiel est écarté d'emblée : comptez <strong>1 h 30 en Turbo</strong>. Le badge est hors « Palmarès Absolu ».</p>
+  <p class="hint">Chaque chasse applique un profil de carrière optimal, passe en Turbo avec relance auto, dévie les recommandations vers le défi visé, et <strong>s'arrête toute seule dès qu'il est débloqué</strong>. Les perks à équiper dépendent du défi : ils sont listés ci-dessus, avec leur coût et leur état dès que la page du jeu est ouverte. Le jeu n'en laisse porter que deux à la fois.</p>
+  <p class="hint" id="ap-hunt-hint"></p>
 
   <div class="section-title">Préférences de carrière</div>
   <div class="pref-row">

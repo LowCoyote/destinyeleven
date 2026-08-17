@@ -44,9 +44,21 @@ En jeu, la pastille **AUTO** sert de coupe-circuit. L’autopilote ne confirme j
 
 ### Chasse aux défis
 
-Trois boutons dans le popup, pour les trois défis les plus ingrats du jeu. Chacun applique un profil de carrière optimal, passe en Turbo avec relance auto, dévie les recommandations vers le défi visé, et **s'arrête tout seul dès qu'il est débloqué**. Tous exigent les perks **Déjà repéré** (200 🪙) et **Don précoce** (400 🪙) équipés — le popup prévient s'ils manquent.
+Une liste déroulante dans le popup, **neuf défis** parmi les plus ingrats du jeu. Chacun applique un profil de carrière optimal, passe en Turbo avec relance auto, dévie les recommandations vers le défi visé, et **s'arrête tout seul dès qu'il est débloqué**. Les perks à équiper dépendent du défi — le popup prévient s'ils manquent.
 
-Tous les chiffres ci-dessous sont mesurés en simulant le vrai moteur du jeu (**v10.3.1**), pas estimés.
+Tous les chiffres ci-dessous sont mesurés en simulant le vrai moteur du jeu (**v10.3.1** pour les trois premiers défis, **v10.11.1** pour les six suivants), pas estimés.
+
+| défi | ce qu'il demande | réussite |
+|---|---|---|
+| 🛡️ Monté sur corner | 60 buts en carrière comme défenseur | ~1 / **2** |
+| 🎽 L'hymne et le but | 50 buts en sélection nationale | ~1 / **3** |
+| 🎩 Distributeur de caviars | 350 passes décisives | ~1 / **5** |
+| 🦁 Vieux Lion | un Joueur d'Or à 33 ans ou plus | ~1 / **34** |
+| 🎖️ Le Taulier | brassard en club **et** cadre en sélection | ~1 / **34** |
+| 🐤 Premier de cordée | convoqué en sélection A avant 19 ans | ~1 / **38** |
+| 🎯 Triplé mythique | championnat + C1 + Mondial la même saison | ~1 / **217** |
+| 🐐 Goat | 4 Ballons d'Or et une Coupe du Monde | ~1 / **1 200** |
+| 👑 Le Roi | trois Coupes du Monde | ~1 / **4 000** |
 
 #### 🐤 Premier de cordée — *être convoqué en sélection A avant 19 ans*
 
@@ -87,6 +99,51 @@ Profil : **France · Attaquant · Quartier populaire · Hygiène de pro · Agent
 **~1 réussite / 1 200 carrières**, mais l'immense majorité est écartée d'emblée : comptez de l'ordre de **1 h 30 en Turbo**.
 
 > Le badge n'est décerné qu'au terme d'une carrière menée à la retraite, et jamais si elle s'arrête sur blessure : une fois le défi acquis, la carrière est jouée jusqu'au bout.
+
+#### 🛡️ Monté sur corner · 🎽 L'hymne et le but · 🎩 Distributeur de caviars
+
+Trois défis de **volume** : 60 buts en carrière comme défenseur, 50 buts en sélection, 350 passes décisives. Aucun n'a de porte dure — seulement un compteur à remplir. Le seul levier est donc la **durée de carrière**, et il est puissant : le jeu autorise la retraite dès 34 ans mais ferme lui-même le rideau à 42, et la chasse **ne raccroche jamais avant le seuil**.
+
+Mesuré à 34 / 38 / 42 ans : *Monté sur corner* 25 → 40 → **48 %**, *L'hymne et le but* 10 → 19 → **29 %**, *Distributeur de caviars* 8 → 16 → **19 %**.
+
+Le poste est imposé par le défi : défenseur pour le premier, attaquant pour le deuxième, et **milieu** pour le troisième — son taux de passe est de 0,40 contre 0,18 pour un attaquant et 0,09 pour un défenseur, aucun autre poste n'atteint 350. Ces trois chasses préfèrent le perk **Chevilles en titane** à *Don précoce* : le trait `ironman` réduit de 30 à 40 % le déclin physique après 34 ans, ce qui est exactement ce que demande une carrière menée jusqu'à 42. Aucune règle d'abandon : à un badge toutes les deux à cinq carrières, un rechargement coûterait plus qu'il ne rapporte.
+
+#### 🦁 Vieux Lion — *un Joueur d'Or à 33 ans ou plus*
+
+Le facteur d'âge du Ballon d'Or vaut encore **1 jusqu'à 34 ans inclus**, puis s'effondre à 0,35 (35-36 ans) et 0,15 (37-38). La fenêtre utile est donc 33-34 ans, à pleine puissance, et le taux **plafonne dès une retraite à 36 ans** : 2,6 % en s'arrêtant à 34, 3,0 % à 36, puis plus rien (2,7 % à 42). Jouer au-delà ne coûte que du temps, d'où une retraite à 36 ans comme pour le Goat.
+
+Profil : **France · Milieu · Quartier populaire · Hygiène de pro · Agent ambitieux**. **~1 réussite / 34 carrières**.
+
+#### 🎖️ Le Taulier — *le brassard en club, et cadre de sa sélection*
+
+Jamais obtenu en 2 500 carrières sous la politique normale : le défi exige **deux choses sans rapport** au même moment, et chacune se travaille séparément.
+
+- **Le brassard ne vient que de deux événements de tout le jeu.** `ev_captain_or_leave` (21-24 ans) le donne sur **100 %** des issues de son option « prendre le brassard », mais n'apparaît qu'en **D2 ou D1**. `ev_captain_vote` (24-31 ans) le donne à 55 %, mais exige **trois saisons dans le même club** et un vestiaire acquis. C'est ce second événement qui décide de tout : la chasse **préfère rester au club à partir de 20 ans**, ce qui **triple** le taux de brassard (1,2 % → 4,3 %) et fait passer le défi de 1,3 % à 2,9 %. Elle refuse aussi l'Élite avant 25 ans pour garder le premier événement accessible, mais l'A/B est clair : ce second levier ne sert que lorsque le jeu ne propose pas de rester (fin de contrat, transfert forcé) — il ne coûte rien, il ne rapporte rien de mesurable.
+- **Le rang « Cadre » se mesure contre une barre proportionnelle au poids de la nation** (`68 + 8 × poids`). Une petite sélection l'abaisse de ~7 points d'OVR : avec le **Cap-Vert** (poids 0,12), 56 % des carrières finissent cadres, contre 34 % avec la France. Et comme le score perd 3 points dès 34 ans, la chasse **raccroche dès que le jeu l'autorise** (34 ans) plutôt que de laisser le rôle se dégrader.
+
+Profil : **Cap-Vert · Milieu · Quartier populaire · Hygiène de pro · Agent ambitieux**. Abandon à 32 ans sans brassard (la fenêtre est fermée), ou dès qu'une retraite internationale gèle le rôle en dessous de « Cadre ». **~1 réussite / 34 carrières** — mieux que *Premier de cordée*.
+
+#### 👑 Le Roi — *trois Coupes du Monde*
+
+Le défi le plus dur du jeu après le Palmarès Absolu, environ **dix fois** le Goat. Une édition tous les quatre ans, donc six rendez-vous dans une carrière, et **15 réussites sur 60 000 carrières** simulées (0 titre : 52 850, un seul : 6 706, deux : 429, trois : 15).
+
+**La règle d'abandon est ce qui le rend jouable** : les carrières qui comptent au moins un titre mondial à 28 ans ne sont que **2,4 %** du total, et fournissent **la totalité** des réussites de l'échantillon. La chasse abandonne donc à 29 ans toute carrière encore vierge, ce qui divise par 20 à 40 le temps par badge. Comptez malgré tout **plusieurs heures en Turbo**.
+
+Profil : **Argentine · Attaquant · Prodige du futsal · Hygiène de pro · Agent ambitieux**.
+
+> ⚠️ Les badges ne sont **jamais** décernés dans le mode Histoire, le Défi du jour ni le Duel (le jeu les exclut explicitement). Comme « Reprendre » relance le mode sauvegardé, la chasse détecte ces carrières et se met en attente au lieu de tourner à vide.
+
+## Mise à jour v10.11.1 (extension 1.6.0)
+
+Le jeu est passé de la v10.3.1 à la v10.11.1 : +23 événements, +8 nationalités, +50 clubs, 6 nouvelles familles de moments clés, **7 nouveaux badges**, un mode Histoire, un Défi du jour, un Duel, et un carrousel de modes sur l'accueil. Vérifié en décodant le jeu puis en rejouant l'extension contre lui : **rien n'était cassé** — codec et version de sauvegarde identiques, tous les sélecteurs en place, temporisations du Turbo inchangées.
+
+Cette version ajoute donc surtout les **six nouvelles chasses** décrites plus haut, et trois correctifs venus de l'analyse :
+
+- **Le mode Histoire ne décerne aucun badge** (le jeu garde l'attribution derrière `!storyId`). Une chasse lancée par-dessus une partie Histoire tournait indéfiniment sans jamais rien débloquer : elle se met désormais en attente en le signalant.
+- **La chance de Coupe des Champions est lue en direct** dans les données du jeu au lieu d'une liste de trois pays codée en dur — la v10.11.1 y a ajouté la Corée du Sud (×1,6) et l'Égypte (×1,4).
+- **Les 8 nouvelles nationalités** ont été ajoutées aux listes de repli, sans quoi le profil du Taulier (Cap-Vert) pouvait sélectionner silencieusement la mauvaise carte.
+
+Deux réglages du moteur ont aussi bougé, tous deux en faveur du joueur : le plafond du Ballon d'Or est passé de 0,55 à 0,90, et le frein anti-dynastie tombe à ×0,5 (au lieu de ×0,2) quand la saison est énorme — le 4ᵉ Ballon d'Or, goulot du Goat, est donc un peu plus accessible (~15 % de mieux, dans le bruit de mesure).
 
 ## Mise à jour v10.3.1 (extension 1.5.0)
 

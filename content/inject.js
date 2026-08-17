@@ -68,6 +68,58 @@
     return "carrière sans don précoce";
   }
 
+  /* ----- défis apparus en v10.11.1 (BADGES : 37 → 44) ----------------------
+   * Taux mesurés sur le moteur v10.11.1 avec la politique réelle de l'extension
+   * (tools/newbadges.mjs, tools/hunt_new.mjs), sans perk équipé.
+   *
+   * Trois « badges de volume » ne demandent qu'un poste et une carrière menée
+   * jusqu'au bout : le taux y est monotone en nombre de saisons, et le jeu ferme
+   * lui-même la carrière à `ageMax` (42) — d'où `playUntil: 42`, qui revient à
+   * ne jamais cliquer `#btn-retire`. Mesuré à 34/38/42 ans : « Monté sur corner »
+   * 25 → 40 → 48 %, « L'hymne et le but » 10 → 19 → 29 %, « Distributeur de
+   * caviars » 8 → 16 → 19 %. Aucune règle d'abandon ne peut rentabiliser un
+   * rechargement à ces taux.
+   *
+   * ATTENTION : ne jamais abandonner sur un critère qui dépend des préférences
+   * (le poste, par exemple). `goatAbandon` se rejoue à chaque nouvelle carrière,
+   * donc il converge ; une règle liée aux préférences serait vraie à CHAQUE tick
+   * après le rechargement → boucle de rechargement sans fin, que
+   * `HUNT_ABANDON_FLOOR` ne fait que ralentir. Le popup avertit déjà quand le
+   * profil ne correspond pas au défi.
+   *
+   * « Vieux Lion » (`vieux_lion`) : un Joueur d'Or à 33 ans ou plus. `ageFactor`
+   * vaut encore 1 jusqu'à 34 ans inclus, puis 0,35 (35-36) : la fenêtre utile est
+   * 33-34 et le taux plafonne dès `playUntil = 36` (2,55 / 2,95 / 2,95 / 2,73 %
+   * à 34/36/38/42 ans). Jouer au-delà ne coûte que du temps. ~1 / 36 carrières.
+   *
+   * « Le Roi » (`roi_mondial`) : TROIS Coupes du Monde, une édition tous les
+   * 4 ans (années ≡ 2 mod 4), donc 6 rendez-vous entre 17 et 40 ans. Le plus dur
+   * des nouveaux défis, ~10× GOAT : 15 réussites sur 60 000 carrières
+   * (histogramme des titres {0: 52 850, 1: 6 706, 2: 429, 3: 15}). La règle
+   * d'abandon est indispensable — voir ci-dessous.
+   *
+   * « Le Taulier » (`taulier`) : `flags.captain` ET `natTeam.role === 'leader'`
+   * à la fin. Jamais obtenu en 2 500 carrières sous la politique normale ; deux
+   * verrous INDÉPENDANTS, chacun manipulable :
+   *  1. Le brassard ne vient que de 2 événements (voir `careerFxScore`). Rester
+   *     au même club à partir de 20 ans ouvre `ev_captain_vote` (`minClubSeasons`
+   *     3, `minTeam` 62) et TRIPLE le taux de flag : 1,2 % → 4,3 %. C'est le seul
+   *     levier de mercato qui paie : mesuré en A/B (tools/ab_taulier.mjs, 12 000
+   *     carrières par variante), `preferStayFrom` porte tout le gain (2,92 %
+   *     contre 1,31 % sans lui) et `avoidEliteUntil` est strictement neutre — il
+   *     ne sert que quand le jeu ne propose PAS de rester (fin de contrat,
+   *     transfert forcé), cas que le harnais ne sait pas reproduire. Gardé parce
+   *     qu'il ne coûte rien de mesurable, pas parce qu'il rapporte.
+   *  2. Le rôle « Cadre » exige un score ≥ 13 contre une barre
+   *     `68 + 8×nationality.weight` : le Cap-Vert (`weight` 0,12) l'abaisse de
+   *     ~7 points d'OVR. « Cadre » en fin de carrière = 56 % avec le Cap-Vert
+   *     contre 34 % avec la France. Le score prend −3 dès 34 ans, d'où une
+   *     retraite pile à `retireUnlockAge` (34), le plus tôt que le jeu autorise.
+   *     À noter : `fx.natRetire` GÈLE le rôle (plus aucun recalcul).
+   * Recette mesurée : Cap-Vert · milieu · quartier · pro · agent = 2,9 % (1/34),
+   * soit mieux que « Premier de cordée ». */
+  const VOLUME_PLAY_UNTIL = 42; // le jeu clôt lui-même la carrière à `ageMax`
+
   const HUNT_TARGETS = {
     early_cap: {
       badge: "early_cap",
@@ -92,12 +144,84 @@
       wcFocus: true,
       ballonFocus: true,
       stopAfterFlag: true,
-      // Le badge suit `Engine.goatRating`, pas un flag de carrière.
+      // Le badge suit `Engine.goatRating`, pas un flag de carrière. `goatRating`
+      // lit `trophies` sans le vérifier : garder la garde ici, `detect` tourne à
+      // chaque tick et une exception bloquerait l'autopilote.
       detect: (c) => {
         const E = Engine();
+        if (!c || !c.trophies) return false;
         return !!(E && typeof E.goatRating === "function" && E.goatRating(c) > 0);
       },
       abandon: goatAbandon,
+    },
+
+    /* ----- v10.11.1 ----- */
+    def_scorer: {
+      badge: "def_scorer",
+      playUntil: VOLUME_PLAY_UNTIL,
+      stopAfterFlag: true,
+      detect: (c) =>
+        !!c.position && c.position.id === "def" && ((c.totals && c.totals.goals) || 0) >= 60,
+      abandon: () => null,
+    },
+    nat_scorer: {
+      badge: "nat_scorer",
+      playUntil: VOLUME_PLAY_UNTIL,
+      stopAfterFlag: true,
+      detect: (c) => ((c.natTeam && c.natTeam.goals) || 0) >= 50,
+      abandon: () => null,
+    },
+    playmaker: {
+      badge: "playmaker",
+      playUntil: VOLUME_PLAY_UNTIL,
+      stopAfterFlag: true,
+      // Le jeu n'impose aucun poste : 350 passes décisives, d'où qu'elles viennent.
+      detect: (c) => ((c.totals && c.totals.assists) || 0) >= 350,
+      abandon: () => null,
+    },
+    vieux_lion: {
+      badge: "vieux_lion",
+      playUntil: 36,
+      ballonFocus: true,
+      stopAfterFlag: true,
+      detect: (c) => !!(c.flags && c.flags.late_ballon),
+      abandon: () => null,
+    },
+    roi_mondial: {
+      badge: "roi_mondial",
+      playUntil: 40,
+      wcFocus: true,
+      stopAfterFlag: true,
+      detect: (c) => ((c.trophies && c.trophies.worldCup) || 0) >= 3,
+      // Mesuré sur 60 000 carrières : celles qui comptent au moins un titre
+      // mondial à 28 ans ne sont que 2,4 % du total, et fournissent 100 % des
+      // réussites de l'échantillon. Sans cette règle la chasse est inexploitable.
+      abandon: (c) =>
+        c.age >= 29 && ((c.trophies && c.trophies.worldCup) || 0) < 1
+          ? "29 ans sans titre mondial"
+          : null,
+    },
+    taulier: {
+      badge: "taulier",
+      playUntil: 34, // le score de rôle perd 3 points dès 34 ans : raccrocher au plus tôt
+      seekCaptain: true,
+      avoidEliteUntil: 25, // `ev_captain_or_leave` : 21-24 ans, club D2/D1 seulement
+      preferStayFrom: 20,  // `ev_captain_vote` : 3 saisons au même club, teamRel ≥ 62
+      stopAfterFlag: true,
+      detect: (c) =>
+        !!(c.flags && c.flags.captain) && !!c.natTeam && c.natTeam.role === "leader",
+      abandon: (c) => {
+        const nat = c.natTeam || {};
+        // La fenêtre du brassard se referme à 31 ans (`ev_captain_vote`, aMax 31).
+        if (!(c.flags && c.flags.captain) && c.age >= 32) {
+          return c.age + " ans sans brassard";
+        }
+        // Rôle gelé par la retraite internationale : il ne remontera jamais.
+        if (nat.retired && nat.role !== "leader") {
+          return "retraite internationale sans être cadre";
+        }
+        return null;
+      },
     },
   };
   // Plancher entre deux abandons (un abandon = un rechargement de page). Un
@@ -105,11 +229,23 @@
   // sauvegarde n'existe plus, donc plus aucune carrière trop âgée à abandonner —
   // ceci ne couvre que le cas pathologique d'une sauvegarde qui ne s'effacerait pas.
   const HUNT_ABANDON_FLOOR = 1500;
-  // Coupe des Champions : le pays du club multiplie la chance de la gagner.
-  // 1 partout sauf ces trois-là (`COUNTRIES[].contMult`, v10.3.1) — un club
-  // d'élite portugais ou néerlandais divise par ~3 la composante la plus rare
-  // du triplé, un club japonais la multiplie par 1,6.
-  const CONT_MULT = { pt: 0.3, nl: 0.35, jp: 1.6 };
+  // Coupe des Champions : le pays du club multiplie la chance de la gagner
+  // (`COUNTRIES[].contMult`). Un club d'élite portugais ou néerlandais divise
+  // par ~3 la composante la plus rare du triplé, un club japonais ou coréen la
+  // multiplie par 1,6. Lu EN DIRECT : la v10.11.1 a ajouté `kr` et `eg` à une
+  // liste qui n'en comptait que trois, et le repli n'est là que si la table du
+  // jeu disparaît.
+  const CONT_MULT_FALLBACK = { pt: 0.3, nl: 0.35, jp: 1.6, kr: 1.6, eg: 1.4 };
+  function contMultOf(countryId) {
+    if (!countryId) return null;
+    const table = typeof COUNTRIES !== "undefined" ? COUNTRIES : null;
+    if (Array.isArray(table)) {
+      const hit = table.find((c) => c && c.id === countryId);
+      if (hit) return hit.contMult != null ? hit.contMult : 1;
+    }
+    const f = CONT_MULT_FALLBACK[countryId];
+    return f != null ? f : null;
+  }
   const isWcYear = (year) => Number(year) % 4 === 2;
 
   const TURBO_CAP = 10; // plafond appliqué aux temporisations du jeu
@@ -179,6 +315,11 @@
       hr: "Croatie", uy: "Uruguay", ma: "Maroc", mx: "Mexique", co: "Colombie",
       ch: "Suisse", sn: "Sénégal", tr: "Turquie", cm: "Cameroun", ci: "Côte d'Ivoire",
       dz: "Algérie", tn: "Tunisie", no: "Norvège", cd: "RDC", gn: "Guinée", bj: "Bénin",
+      // v10.11.1 : 27 → 35 nationalités. `cv` (Cap-Vert) est le profil du défi
+      // « Le Taulier » — sans cette entrée, `findSetupCard` retombe sur la
+      // première carte et choisit silencieusement la mauvaise nationalité.
+      us: "États-Unis", kr: "Corée du Sud", eg: "Égypte", pl: "Pologne",
+      se: "Suède", ca: "Canada", ml: "Mali", cv: "Cap-Vert",
     },
     position: { att: "Attaquant", mil: "Milieu", def: "Défenseur", gk: "Gardien" },
     origin: {
@@ -367,7 +508,12 @@
       // « champion » du tirage de la CDM et +0,08 sur la finale au penalty.
       if (fx.trait === "clutch" && WC.wcFocus) score += 20;
     }
-    if (fx.flag) score += 4;
+    // `flags.captain` ne vient que de DEUX événements de tout le jeu :
+    // `ev_captain_or_leave` (21-24 ans, club D2/D1, rép. ≥ 35) dont l'option
+    // « Prendre le brassard » le pose sur 100 % de ses issues, et
+    // `ev_captain_vote` (24-31 ans, 3 saisons au club, teamRel ≥ 62) à 55 %.
+    // En chasse du Taulier, en rater un coûte toute la carrière.
+    if (fx.flag) score += fx.flag === "captain" && HUNT.seekCaptain ? 400 : 4;
 
     /* --- économie de la sélection (v10.3.1) ------------------------------
      * `tourContribution` pondère l'apport du joueur dans un tour de tournoi :
@@ -697,8 +843,13 @@
   function scoreMercatoButton(btn, career) {
     if (btn.dataset.stay === "1") {
       const curLvl = career && career.club ? LEVEL_RANK[career.club.level] || 0 : 1;
+      // `ev_captain_vote` exige 3 saisons au MÊME club et `teamRel >= 62`, que
+      // seule l'ancienneté construit : mesuré, la stabilité à partir de 20 ans
+      // triple le taux de brassard (1,2 % → 4,3 %). Le bonus doit dominer une
+      // offre d'Élite (rang 3 → 24 + salaire×0,4 + 10 de promotion).
+      const stayBonus = HUNT.preferStay ? 60 : 0;
       // Staying is fine if already elite / solid
-      return { ev: 4 + curLvl * 2, worst: 0, endP: 0, tone: "neutral" };
+      return { ev: 4 + curLvl * 2 + stayBonus, worst: 0, endP: 0, tone: "neutral" };
     }
 
     const { level: lvl, exotic } = parseLevelFromHint(btn);
@@ -730,12 +881,15 @@
     // Quand la Coupe des Champions compte (triplé), le pays du club pèse : à
     // niveau égal, fuir le Portugal et les Pays-Bas, préférer le Japon.
     if (WC.wcFocus) {
-      const mult = CONT_MULT[clubCountryFromButton(btn)];
+      const mult = contMultOf(clubCountryFromButton(btn));
       if (mult != null) ev -= 14 * (1 - mult);
     }
     // Le Ballon d'Or est refusé hors club `elite`/`d1` : viser une carrière de
     // distinctions individuelles interdit de descendre, quel que soit le salaire.
     if (WC.ballonFocus && rank < LEVEL_RANK.d1) ev -= 40;
+    // Symétriquement, `ev_captain_or_leave` n'est proposé qu'en D2/D1 : monter en
+    // Élite avant 25 ans ferme la seule source GARANTIE de `flags.captain`.
+    if (HUNT.avoidElite && rank >= LEVEL_RANK.elite) ev -= 60;
 
     return {
       ev,
@@ -1021,7 +1175,10 @@
   const HUNT = {
     // Relus à chaque tick par le scoring. Tous neutres hors chasse → la
     // politique normale du coach est alors inchangée.
-    blockNatCall: false, // refuser natCall tant que « Premier de cordée » est jouable
+    seekNatCall: false,  // saisir natCall tant que « Premier de cordée » est jouable
+    seekCaptain: false,  // « Le Taulier » : ne jamais rater une option qui pose flags.captain
+    avoidElite: false,   // « Le Taulier » : l'Élite ferme ev_captain_or_leave (levels d2/d1)
+    preferStay: false,   // « Le Taulier » : la stabilité au club ouvre ev_captain_vote
     wcYear: false,       // année de Coupe du Monde : « se préserver » devient utile
     playUntil: 0,        // âge jusqu'auquel refuser la retraite (0 = politique normale)
     done: false, // badge présent dans la progression du jeu : plus rien à chasser
@@ -1758,14 +1915,18 @@
     if (!force && now - HUNT.lastPostAt < 4000) return;
     HUNT.lastPostAt = now;
     const p = gameProgress();
+    // Publié même sans chasse en cours : le popup affiche les perks à équiper
+    // pour la cible SÉLECTIONNÉE, donc avant tout lancement. Sans cible, il n'y
+    // a en revanche ni badge ni tentative à décrire.
+    const target = AP.settings.huntTarget;
     window.postMessage(
       {
         type: "d11-hunt-progress",
         hunt: {
-          target: AP.settings.huntTarget,
-          badge: HUNT.done,
-          flagged: HUNT.flagged,
-          attempts: huntAttempts(),
+          target,
+          badge: target ? HUNT.done : false,
+          flagged: target ? HUNT.flagged : false,
+          attempts: target ? huntAttempts() : 0,
           perks: p && Array.isArray(p.equippedPerks) ? p.equippedPerks.slice(0, 8) : [],
           owned: p && Array.isArray(p.ownedPerks) ? p.ownedPerks.slice(0, 16) : [],
           updatedAt: now,
@@ -1848,10 +2009,26 @@
 
   function huntReset() {
     HUNT.seekNatCall = false;
+    HUNT.seekCaptain = false;
+    HUNT.avoidElite = false;
+    HUNT.preferStay = false;
     HUNT.playUntil = 0;
     HUNT.flagged = false;
     WC.wcFocus = false;
     WC.ballonFocus = false;
+  }
+
+  /* Les badges ne sont décernés que si `!careerEnded` ET `!storyId` (v10.11.1) :
+   * une carrière du mode Histoire n'en débloque AUCUN. Comme `#btn-resume`
+   * reprend n'importe quel mode sauvegardé, une chasse lancée par-dessus une
+   * partie Histoire tournerait indéfiniment à vide. Le Défi du jour et le Duel
+   * ont leur propre progression, hors carrière libre : même traitement. */
+  function unbadgeableMode(c) {
+    if (!c) return null;
+    if (c.storyId) return "mode Histoire : aucun badge n'y est décerné";
+    if (c.dailyDate) return "Défi du jour : aucun badge n'y est décerné";
+    if (c.duel) return "Duel : aucun badge n'y est décerné";
+    return null;
   }
 
   // État du volet international, relu par le scoring. Indépendant de la chasse :
@@ -1870,6 +2047,7 @@
     if (!spec) {
       huntReset();
       wcTick(getCareer(), null); // le volet international vaut aussi hors chasse
+      postHuntProgress(false); // pour l'affichage des perks dans le popup
       return;
     }
 
@@ -1894,10 +2072,26 @@
 
     const c = getCareer(); // mémoïsé
     if (!c) {
-      // Écrans de création / accueil : pas de carrière à juger.
+      // Écrans de création / accueil : pas de carrière à juger. Les leviers qui
+      // dépendent de l'âge restent au repos ; aucun mercato n'y est proposé.
       HUNT.flagged = false;
       HUNT.seekNatCall = !!spec.seekNatCall;
+      HUNT.seekCaptain = !!spec.seekCaptain;
+      HUNT.avoidElite = false;
+      HUNT.preferStay = false;
       wcTick(null, spec);
+      postHuntProgress(false);
+      return;
+    }
+
+    // Carrière d'un mode qui ne décerne aucun badge : l'autopilote continue de
+    // jouer (c'est peut-être un choix du joueur) mais la chasse s'abstient — ni
+    // déviation de politique, ni abandon, ni tentative comptée.
+    const dead = unbadgeableMode(c);
+    if (dead) {
+      huntReset();
+      wcTick(c, null);
+      setStatus("hunt", dead);
       postHuntProgress(false);
       return;
     }
@@ -1911,6 +2105,15 @@
     // condamnait le défi — d'où l'ancien blocage, devenu un sabotage.
     HUNT.seekNatCall =
       !!spec.seekNatCall && !HUNT.flagged && !nat.active && !nat.retired && (c.age || 0) <= 18;
+
+    // Leviers du Taulier. Les deux premiers ne servent plus une fois le brassard
+    // obtenu : les relâcher rend la fin de carrière (et donc l'OVR à 34 ans, qui
+    // décide du rôle « Cadre ») à la politique normale.
+    const hasCaptain = !!(c.flags && c.flags.captain);
+    HUNT.seekCaptain = !!spec.seekCaptain && !hasCaptain;
+    HUNT.avoidElite =
+      spec.avoidEliteUntil > 0 && !hasCaptain && (c.age || 0) < spec.avoidEliteUntil;
+    HUNT.preferStay = spec.preferStayFrom > 0 && (c.age || 0) >= spec.preferStayFrom;
     postHuntProgress(false);
 
     // Objectif acquis : il reste à mener la carrière à la retraite, sinon le
@@ -2081,7 +2284,7 @@
       // goalTick d'abord : il amorce la mémo de getCareer pour analyzeCard et
       // rafraîchit le verrou avant que apTick ne consulte la porte.
       goalTick();
-      // huntTick avant annotateCard : il fixe HUNT.blockNatCall, que le scoring
+      // huntTick avant annotateCard : il fixe HUNT.seekNatCall, que le scoring
       // du coach doit voir sur la carte en cours (badge MEILLEUR compris).
       huntTick();
       annotateCard();
@@ -2190,9 +2393,10 @@
     try {
       if (localStorage.getItem("d11_debug") === "1") {
         window.__d11 = {
-          AP, AP_SPEEDS, getCareer, goalTick, apTick,
+          AP, AP_SPEEDS, getCareer, goalTick, apTick, huntTick,
           gameProgress, decodeSave, careerFxScore, scoreOption, huntSpec, HUNT, WC,
           HUNT_TARGETS, NAT_BONUS, KM_BONUS, findEventByButtons, retirePolicy, sealSaveKey,
+          scoreMercatoButton, contMultOf, unbadgeableMode,
         };
       }
     } catch (_) {}
